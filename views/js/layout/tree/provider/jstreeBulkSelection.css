@@ -56,6 +56,17 @@
     padding: 0 20px 12px;
 }
 
+/* Sections size to their content: no empty gap between Classes and
+   the individual resources list (overrides generic data-container
+   min-height/flex sizing from the compiled theme). */
+.bulk-selection-summary-host .selection-summary-panel .list-container,
+.bulk-selection-summary-host .selection-summary-panel .container-content,
+.bulk-selection-summary-host .selection-summary-panel .resource-list {
+    min-height: 0;
+    height: auto;
+    flex: none;
+}
+
 .bulk-selection-summary-host .container-title h6 {
     margin: 10px 0 6px;
     font-size: 1.2rem;
