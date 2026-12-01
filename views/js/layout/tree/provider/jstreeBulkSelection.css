@@ -25,6 +25,12 @@
     text-decoration: underline;
 }
 
+.bulk-selection-back-link {
+    display: inline-block;
+    margin-bottom: 16px;
+    text-decoration: underline;
+}
+
 .content-container > .content-block.bulk-selection-content-hidden {
     display: none;
 }
