@@ -61,6 +61,19 @@ class tao_actions_Export extends tao_actions_CommonModule
             $formData['instance'] = $this->getResource(tao_helpers_Uri::decode($this->getRequestParameter('uri')));
         }
 
+        if ($this->hasRequestParameter('instances') && trim((string)$this->getRequestParameter('instances')) !== '') {
+            $formData['items'] = $this->getBulkInstances();
+            $formData['export_mode'] = 'bulk';
+            $formData['instance'] = $formData['instance'] ?? $formData['items'][0];
+
+            if ($this->hasRequestParameter('selection')) {
+                $selection = json_decode(urldecode((string)$this->getRequestParameter('selection')), true);
+                if (is_array($selection)) {
+                    $formData['export_selection'] = $selection;
+                }
+            }
+        }
+
         $formData['id'] = $this->getRequestParameter('id');
 
         if (!$this->isExportable($formData)) {
@@ -194,6 +207,45 @@ class tao_actions_Export extends tao_actions_CommonModule
     private function getSecureResourceService(): SecureResourceServiceInterface
     {
         return $this->getServiceLocator()->get(SecureResourceServiceInterface::SERVICE_ID);
+    }
+
+    /**
+     * Returns the resources selected in bulk mode, from the `instances`
+     * request parameter (JSON array of encoded URIs, same convention as the
+     * export form submit).
+     *
+     * @return core_kernel_classes_Resource[]
+     * @throws common_exception_MissingParameter
+     */
+    private function getBulkInstances(): array
+    {
+        $rawInstances = (string)$this->getRequestParameter('instances');
+        $decoded = json_decode(urldecode($rawInstances));
+
+        if (!is_array($decoded)) {
+            throw new common_exception_MissingParameter('instances');
+        }
+
+        $uris = [];
+        foreach ($decoded as $encodedUri) {
+            $uri = tao_helpers_Uri::decode((string)$encodedUri);
+            if ($uri !== '' && !in_array($uri, $uris, true)) {
+                $uris[] = $uri;
+            }
+        }
+
+        if (empty($uris)) {
+            throw new common_exception_MissingParameter('instances');
+        }
+
+        $this->getSecureResourceService()->validatePermissions($uris, ['READ']);
+
+        $resources = [];
+        foreach ($uris as $uri) {
+            $resources[] = $this->getResource($uri);
+        }
+
+        return $resources;
     }
 
     /**
