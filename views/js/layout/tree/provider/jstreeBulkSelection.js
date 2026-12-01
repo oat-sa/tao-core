@@ -29,6 +29,10 @@ define([
     return function createJstreeBulkSelection($container, options, serverParams, parseTreeResponse, applyPermissions) {
         var catalog = {};
         var classMembers = {};
+        // Only classes whose full membership is known (fetched from the
+        // server, or verified against the loaded tree count) may be
+        // reported as fully selected and cover their items.
+        var completeClassMembers = {};
         var classParents = {};
         var classLabels = {};
         var classMembersComplete = {};
@@ -304,6 +308,7 @@ define([
                     classMembersComplete[classUri] = members !== null;
                     if (members !== null) {
                         classMembers[classUri] = members;
+                        completeClassMembers[classUri] = true;
                     }
                 }
             });
@@ -664,6 +669,9 @@ define([
                     });
                 }
                 _.assign(classMembers, result.memberships);
+                _.forEach(result.memberships, function (members, classUri) {
+                    completeClassMembers[classUri] = true;
+                });
                 _.assign(classParents, result.parents);
                 _.assign(classLabels, result.labels);
                 _.forEach(result.memberships[classUri], function (itemUri) {
@@ -742,7 +750,8 @@ define([
             var classes = [];
 
             _.forEach(classMembers, function (members, classUri) {
-                if (members.length && _.every(members, function (itemUri) { return !!catalog[itemUri]; })) {
+                if (completeClassMembers[classUri] && members.length &&
+                    _.every(members, function (itemUri) { return !!catalog[itemUri]; })) {
                     classes.push({
                         uri: classUri,
                         label: classLabels[classUri],
@@ -760,6 +769,26 @@ define([
             };
         }
 
+        function getIndividualTitle(count) {
+            switch (getSectionId()) {
+                case 'manage_items':
+                    return __('Individual items (%d)', count);
+                case 'manage_tests':
+                    return __('Individual tests (%d)', count);
+                case 'media_manager':
+                    return __('Individual media (%d)', count);
+            }
+            switch (options.icon) {
+                case 'item':
+                    return __('Individual items (%d)', count);
+                case 'test':
+                    return __('Individual tests (%d)', count);
+                case 'media':
+                    return __('Individual media (%d)', count);
+            }
+            return __('Individual resources (%d)', count);
+        }
+
         function updateSummary() {
             var items = getBulkSelection();
             var $host = getSummaryHost();
@@ -769,7 +798,7 @@ define([
 
             $host.find('.selection-summary-count').text(__('%d resources', items.length));
             $host.find('.selection-summary-classes-title').text(__('Classes (%d)', classes.length));
-            $host.find('.selection-summary-title').text(__('Individual resources (%d)', individualItems.length));
+            $host.find('.selection-summary-title').text(getIndividualTitle(individualItems.length));
             $host.find('.selection-summary-classes').toggle(classes.length > 0);
             $host.find('.selection-summary-individual').toggle(individualItems.length > 0);
 
@@ -845,6 +874,7 @@ define([
                 });
                 if (itemUri && classMembers[itemUri]) {
                     delete classMembers[itemUri];
+                    delete completeClassMembers[itemUri];
                 }
                 if (itemUri && itemUri === getNodeContextUri(lastNodeContext)) {
                     removedContext = true;
