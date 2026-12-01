@@ -201,11 +201,7 @@ define([
             if (!$checkbox.length) {
                 $checkbox = $('<input type="checkbox" class="bulk-select-checkbox"/>')
                     .attr('aria-label', __('Select resource'));
-                if ($anchor.children('.open-close').length) {
-                    $anchor.children('.open-close').first().after($checkbox);
-                } else {
-                    $anchor.prepend($checkbox);
-                }
+                $anchor.append($checkbox);
             }
 
             return $checkbox;

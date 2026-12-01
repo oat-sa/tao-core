@@ -4,7 +4,7 @@
 define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, createBulkSelection) {
     'use strict';
 
-    QUnit.test('checkbox is vertically centered in the resource row', function (assert) {
+    QUnit.test('checkbox is on the right side and vertically centered in the resource row', function (assert) {
         var $fixture = $('#qunit-fixture');
         var callbacks = {
             onparse: function (html) { return $(html); },
@@ -34,6 +34,14 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         assert.ok(
             Math.abs((rowRect.top + rowRect.height / 2) - (checkboxRect.top + checkboxRect.height / 2)) <= 1,
             'checkbox and resource row have the same vertical center'
+        );
+        assert.ok(
+            checkboxRect.left > rowRect.left + rowRect.width / 2,
+            'checkbox is in the right half of the resource row'
+        );
+        assert.ok(
+            rowRect.right - checkboxRect.right <= 8,
+            'checkbox is aligned to the right edge of the resource row'
         );
     });
 
