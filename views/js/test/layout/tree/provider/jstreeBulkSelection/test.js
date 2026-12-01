@@ -251,7 +251,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
                 addAction('nav-delete', 'removeNode', false, 'WRITE');
                 addAction('nav-delete-all', 'removeNodes', true, 'WRITE');
                 addAction('item-export', 'load', false, 'READ');
-                addAction('item-export-all', 'load', true, 'READ');
+                addAction('item-export-all', 'export', true, 'READ');
                 addAction('nav-duplicate', 'duplicateNode', false, 'WRITE');
                 addAction('nav-copy', 'copyTo', false, 'READ');
                 addAction('nav-move', 'moveTo', false, 'WRITE');
@@ -278,6 +278,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
                 ['nav-delete', 'item-export', 'nav-duplicate', 'nav-copy', 'nav-move'].forEach(function (id) {
                     assert.notOk(manager.getBy(id).state.hidden, id + ' is available for an allowed resource');
                 });
+                assert.ok(manager.getBy('item-export-all').state.hidden, 'bulk export is hidden for a single selected resource');
                 assert.ok(manager.getBy('nav-import').state.hidden, 'import is hidden during selection');
                 assert.ok(manager.getBy('nav-new').state.hidden, 'new class is hidden during selection');
                 assert.strictEqual($navi.children('.section-trees')[0], $trees[0], 'tree container is unchanged');
@@ -305,6 +306,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
                     'multi-resource export stays visible while READ is still allowed');
                 permissions.addPermissions(two, ['WRITE']);
                 manager.updateContext(bulk.getActionContext());
+                assert.ok(manager.getBy('item-export').state.hidden, 'ACL denial hides QTI export');
                 assert.ok(manager.getBy('item-export-all').state.hidden, 'revoking READ hides multi-resource export');
                 permissions.addPermissions(two, ['READ', 'WRITE']);
                 manager.updateContext(bulk.getActionContext());
