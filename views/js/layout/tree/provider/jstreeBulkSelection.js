@@ -43,6 +43,7 @@ define([
         var lastNodeContextStale = false;
         var disabledContentActions = {};
         var multiSelectDisableThreshold = 2;
+        var actionContentVisible = false;
 
         function getClassMeta($instanceLi) {
             var $classLi = $instanceLi.parent().closest('li.node-class').first();
@@ -129,7 +130,7 @@ define([
                 return;
             }
 
-            if (count > 0) {
+            if (count > 0 && !actionContentVisible) {
                 $host.removeClass('hidden');
                 $contentBlock.addClass('bulk-selection-content-hidden');
             } else {
@@ -173,7 +174,7 @@ define([
         function restrictTreeActions(actionContext) {
             var allowedBindings = [
                 'removeNode', 'removeNodes', 'deleteItem', 'deleteItemClass',
-                'duplicateNode', 'copyTo', 'copyClassTo', 'moveTo'
+                'duplicateNode', 'copyTo', 'copyClassTo', 'moveTo', 'export'
             ];
 
             if (!_.size(catalog) || !actionContext || actionContext.tree !== $container[0]) {
@@ -181,9 +182,8 @@ define([
             }
             getSectionPanel().find('.tree-action-bar .action').each(function () {
                 var action = actionManagerRef.getBy(this.id);
-                if (action && !_.includes(allowedBindings, action.binding) &&
-                    !/(^|-)export(-|$)/i.test(action.id)) {
-                    action.state.hidden = true;
+                if (action && !_.includes(allowedBindings, action.binding)) {
+                    return action.state.hidden = true;
                 }
             });
         }
@@ -431,6 +431,7 @@ define([
                 return;
             }
 
+            actionContentVisible = false;
             label = $.trim($li.children('a').first().attr('title') || $li.children('a').first().text());
             classMeta = getClassMeta($li);
 
@@ -647,6 +648,7 @@ define([
             }
 
             activeLoad = load;
+            actionContentVisible = false;
             loading = true;
             syncDom();
             loadClassSelection(classUri, classLabel, load).done(function (result) {
@@ -690,6 +692,7 @@ define([
 
         function clearSelection() {
             selectionVersion++;
+            actionContentVisible = false;
             catalog = {};
             if (activeLoad) {
                 // Release the selection lock immediately and stop scheduling
@@ -706,6 +709,7 @@ define([
         }
 
         function unselect(itemUri) {
+            actionContentVisible = false;
             delete catalog[itemUri];
             syncDom();
             emitChange();
@@ -732,9 +736,8 @@ define([
             });
         }
 
-        function updateSummary() {
+        function getSelectionSummary() {
             var items = getBulkSelection();
-            var $host = getSummaryHost();
             var covered = {};
             var classes = [];
 
@@ -749,6 +752,20 @@ define([
                 }
             });
             var individualItems = _.filter(items, function (item) { return !covered[item.uri]; });
+
+            return {
+                classes: classes,
+                instances: individualItems,
+                total: items.length
+            };
+        }
+
+        function updateSummary() {
+            var items = getBulkSelection();
+            var $host = getSummaryHost();
+            var selection = getSelectionSummary();
+            var classes = selection.classes;
+            var individualItems = selection.instances;
 
             $host.find('.selection-summary-count').text(__('%d resources', items.length));
             $host.find('.selection-summary-classes-title').text(__('Classes (%d)', classes.length));
@@ -810,6 +827,7 @@ define([
         function removeFromCatalogByNodes(nodes) {
             var changed = false;
             var removedContext = false;
+            actionContentVisible = false;
             _.forEach(_.castArray(nodes), function (node) {
                 var itemUri = _.isString(node) ? node : node && (node.uri || node.id);
                 var removedUris = (classMembers[itemUri] || [itemUri]).slice();
@@ -960,6 +978,7 @@ define([
 
             $container.data('jstreeBulkSelection', {
                 getBulkSelection: getBulkSelection,
+                getSelectionSummary: getSelectionSummary,
                 clearSelection: clearSelection,
                 unselect: unselect,
                 removeSelected: removeFromCatalogByNodes,
@@ -969,6 +988,7 @@ define([
         }
 
         function showActionContent() {
+            actionContentVisible = true;
             getSummaryHost().addClass('hidden');
             getContentBlock().removeClass('bulk-selection-content-hidden');
         }
