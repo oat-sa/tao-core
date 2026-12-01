@@ -1,0 +1,112 @@
+/**
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published under version 2
+ * of the License (non-upgradable).
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ *
+ * Copyright (c) 2026 Open Assessment Technologies SA;
+ */
+
+/**
+ * Read-only selection summary displayed in the export form (bulk export).
+ * Reuses the resource-selection-summary markup decorated with the export class.
+ */
+.resource-selection-summary.export {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 10px 0;
+    padding: 0;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    border-radius: 3px;
+    background: #fff;
+
+    .selection-summary-overview {
+        padding: 12px 15px;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+
+        p {
+            margin: 0;
+            font-weight: bold;
+        }
+    }
+
+    .list-container {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+
+        &.selection-summary-classes {
+            border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+        }
+
+        .container-title h6 {
+            margin: 10px 15px 0;
+            text-transform: none;
+        }
+
+        .container-content {
+            flex: 1 1 auto;
+            min-height: 0;
+            max-height: 260px;
+            overflow: auto;
+            padding: 5px 0 10px;
+        }
+    }
+
+    .resource-list {
+        ul.selection-summary-list {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+        }
+
+        li {
+            height: auto;
+            border: 0;
+
+            a {
+                display: flex;
+                align-items: center;
+                padding: 5px 15px;
+                white-space: normal;
+
+                &:hover {
+                    text-decoration: none;
+                }
+            }
+
+            [class^='icon-'],
+            [class*=' icon-'] {
+                flex: 0 0 auto;
+                margin-right: 8px;
+            }
+        }
+    }
+
+    .selection-summary-item-text {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+
+        .selection-summary-item-label {
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .selection-summary-item-class {
+            font-size: 11px;
+            opacity: 0.6;
+        }
+    }
+}
