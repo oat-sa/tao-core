@@ -701,6 +701,13 @@ define([
 
             //backward compatible for jstree
             const tree = actionContext.tree;
+            const bulkApi = tree ? $(tree).data('jstreeBulkSelection') : null;
+
+            // When bulk selection is active, keep class hierarchy intact by
+            // replacing the flat instance context with classes + top-level instances.
+            if (bulkApi && _.isFunction(bulkApi.getMoveActionContext) && bulkApi.getBulkSelection().length) {
+                actionContext = bulkApi.getMoveActionContext();
+            }
 
             //get the resource provider configured with the action URL
             const resourceProvider = resourceProviderFactory({
@@ -711,6 +718,22 @@ define([
 
             if (!_.isArray(actionContext)) {
                 actionContext = [actionContext];
+            }
+
+            // When bulk selection is active, the content block is hidden behind the
+            // "Your selection" summary. Bring it to the front and offer a way back.
+            if (bulkApi && _.isFunction(bulkApi.showActionContent) && bulkApi.getBulkSelection().length) {
+                bulkApi.showActionContent();
+
+                $('<a href="#" class="bulk-selection-back-link"></a>')
+                    .text(__('Back to your selection'))
+                    .on('click', function (e) {
+                        e.preventDefault();
+                        if (_.isFunction(bulkApi.hideActionContent)) {
+                            bulkApi.hideActionContent();
+                        }
+                    })
+                    .prependTo($container);
             }
 
             return new Promise((resolve, reject) => {
@@ -802,6 +825,9 @@ define([
                                     //backward compatible for jstree
                                     if (tree) {
                                         $(tree).trigger('refresh.taotree', [destinationClassUri]);
+                                    }
+                                    if (bulkApi && _.isFunction(bulkApi.clearSelection)) {
+                                        bulkApi.clearSelection();
                                     }
                                     return resolve(destinationClassUri);
                                 })

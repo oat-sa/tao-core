@@ -35,6 +35,7 @@ define([
         var completeClassMembers = {};
         var classParents = {};
         var classLabels = {};
+        var classSignatures = {};
         var selectionVersion = 0;
         var loading = false;
         var summary = null;
@@ -266,6 +267,9 @@ define([
                 var $anchor = $class.children('a').first();
                 if (classUri) {
                     classLabels[classUri] = $.trim($anchor.attr('title') || $anchor.text());
+                    if ($class.data('signature')) {
+                        classSignatures[classUri] = $class.data('signature');
+                    }
                 }
                 if (classUri && parentUri) {
                     classParents[classUri] = parentUri;
@@ -481,6 +485,9 @@ define([
                                     uri: attributes['data-uri'],
                                     label: decodeLabel(node.data)
                                 });
+                                if (attributes['data-signature']) {
+                                    classSignatures[attributes['data-uri']] = attributes['data-signature'];
+                                }
                             }
                         });
                         if (invalid) {
@@ -605,6 +612,45 @@ define([
                 instances: individualItems,
                 total: items.length
             };
+        }
+
+        function getMoveActionContext() {
+            var items = getBulkSelection();
+            var covered = {};
+            var selectedClasses = [];
+
+            _.forEach(classMembers, function (members, classUri) {
+                if (completeClassMembers[classUri] && members.length &&
+                    _.every(members, function (itemUri) { return !!catalog[itemUri]; })) {
+                    selectedClasses.push(classUri);
+                    _.forEach(members, function (itemUri) { covered[itemUri] = true; });
+                }
+            });
+
+            // Keep only top-level selected classes: moving an ancestor already
+            // moves its whole subtree, so descendant classes are redundant.
+            selectedClasses = _.filter(selectedClasses, function (classUri) {
+                return !_.some(selectedClasses, function (ancestorUri) {
+                    return ancestorUri !== classUri && isInClass(classUri, ancestorUri);
+                });
+            });
+
+            var classes = _.map(selectedClasses, function (classUri) {
+                return {
+                    id: classUri,
+                    uri: classUri,
+                    signature: classSignatures[classUri],
+                    rootClassUri: options.rootClassUri,
+                    label: classLabels[classUri],
+                    classUri: classParents[classUri] || options.rootClassUri,
+                    classLabel: classLabels[classParents[classUri]] || '',
+                    type: 'class'
+                };
+            });
+
+            var individualItems = _.filter(items, function (item) { return !covered[item.uri]; });
+
+            return classes.concat(individualItems);
         }
 
         function getIndividualTitle(count) {
@@ -800,6 +846,7 @@ define([
             $container.data('jstreeBulkSelection', {
                 getBulkSelection: getBulkSelection,
                 getSelectionSummary: getSelectionSummary,
+                getMoveActionContext: getMoveActionContext,
                 clearSelection: clearSelection,
                 unselect: unselect,
                 removeSelected: removeFromCatalogByNodes,
@@ -807,6 +854,11 @@ define([
                     actionContentVisible = true;
                     getSummaryHost().addClass('hidden');
                     getContentBlock().removeClass('bulk-selection-content-hidden');
+                },
+                hideActionContent: function () {
+                    actionContentVisible = false;
+                    syncRightPanel();
+                    syncContentActions();
                 },
                 afterNodesLoaded: syncDomAndSummary
             });

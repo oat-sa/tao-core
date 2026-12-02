@@ -741,4 +741,130 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
     });
     }
     ['manage_items', 'manage_tests', 'media_manager'].forEach(testSection);
+
+    QUnit.test('getMoveActionContext keeps classes and top-level instances', function (assert) {
+        var done = assert.async();
+        var $fixture = $('#qunit-fixture');
+        var originalAjax = $.ajax;
+        var requests = [];
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $.ajax = function () {
+            var deferred = $.Deferred();
+            requests.push(deferred);
+            return deferred.promise();
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent" data-signature="sig-parent"><a>Parent</a><ul>' +
+                    '<li class="node-instance" data-uri="one" data-signature="sig-one"><a>One</a></li>' +
+                    '<li class="node-instance" data-uri="two" data-signature="sig-two"><a>Two</a></li>' +
+                '</ul></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        var bulk = createBulkSelection($tree, {
+            sectionId: 'manage_items',
+            url: '/tree',
+            rootClassUri: 'root'
+        }).attach(callbacks, actions);
+        callbacks.onload();
+
+        // A single selected instance stays an instance context.
+        $tree.find('li.node-instance[data-uri="one"] > a > input').prop('checked', true).trigger('change');
+
+        var moveContext = bulk.getMoveActionContext();
+        assert.equal(moveContext.length, 1, 'one selected instance');
+        assert.equal(moveContext[0].type, 'instance', 'context is an instance');
+        assert.equal(moveContext[0].id, 'one', 'instance id');
+
+        // Once all instances in the class are selected, the class is treated as selected.
+        $tree.find('li.node-instance[data-uri="two"] > a > input').prop('checked', true).trigger('change');
+
+        moveContext = bulk.getMoveActionContext();
+        assert.equal(moveContext.length, 1, 'fully covered parent class collapses to one context');
+        assert.equal(moveContext[0].type, 'class', 'context becomes the parent class');
+        assert.equal(moveContext[0].id, 'parent', 'parent class id');
+        assert.equal(moveContext[0].signature, 'sig-parent', 'class signature preserved');
+
+        // Explicit class selection yields the same hierarchy-preserving context.
+        bulk.clearSelection();
+        $tree.find('li.node-class[data-uri="parent"] > a > input').prop('checked', true).trigger('change');
+        requests[0].resolve([{
+            type: 'instance', data: 'One', attributes: {'data-uri': 'one', 'data-signature': 'sig-one'}
+        }, {
+            type: 'instance', data: 'Two', attributes: {'data-uri': 'two', 'data-signature': 'sig-two'}
+        }]);
+
+        setTimeout(function () {
+            try {
+                moveContext = bulk.getMoveActionContext();
+                assert.equal(moveContext.length, 1, 'explicit class selection collapses to one context');
+                assert.equal(moveContext[0].id, 'parent', 'parent class id');
+                assert.equal(moveContext[0].type, 'class', 'context is a class');
+                assert.equal(moveContext[0].signature, 'sig-parent', 'class signature preserved');
+                assert.equal(moveContext[0].rootClassUri, 'root', 'root class uri preserved');
+            } finally {
+                $.ajax = originalAjax;
+                done();
+            }
+        }, 50);
+    });
+
+    QUnit.test('showActionContent and hideActionContent toggle the content block and summary', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () { return null; },
+            updateState: function () {},
+            updateContext: function () {}
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items" class="content-panel">' +
+                '<section class="navi-container" style="display:block"><div class="section-trees"><ul class="tree">' +
+                    '<li class="node-class" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                        '<li class="node-instance" data-uri="one"><a>One</a></li>' +
+                        '<li class="node-instance" data-uri="two"><a>Two</a></li>' +
+                    '</ul></li></ul></div><div class="tree-action-bar-box"></div></section>' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+            '</div></div>'
+        );
+
+        var $tree = $fixture.find('.tree');
+        var bulk = createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+
+        $tree.find('.node-instance > a > input').first().prop('checked', true).trigger('change');
+
+        var $summary = $fixture.find('.bulk-selection-summary-host');
+        var $content = $fixture.find('.content-block');
+
+        assert.notEqual($summary.css('display'), 'none', 'summary is visible after selection');
+        assert.ok($content.hasClass('bulk-selection-content-hidden'), 'content block is hidden after selection');
+
+        bulk.showActionContent();
+
+        assert.equal($summary.css('display'), 'none', 'summary is hidden after showActionContent');
+        assert.notOk($content.hasClass('bulk-selection-content-hidden'), 'content block is visible after showActionContent');
+
+        bulk.hideActionContent();
+
+        assert.notEqual($summary.css('display'), 'none', 'summary is visible again after hideActionContent');
+        assert.ok($content.hasClass('bulk-selection-content-hidden'), 'content block is hidden again after hideActionContent');
+    });
 });
