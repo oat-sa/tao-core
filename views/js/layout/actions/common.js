@@ -29,6 +29,7 @@ define([
     'layout/section',
     'layout/actions/binder',
     'layout/actions/removeNodeRequestData',
+    'layout/actions/buildBulkExportRequest',
     'layout/permissions',
     'provider/resources',
     'ui/destination/selector',
@@ -46,6 +47,7 @@ define([
     section,
     binder,
     removeNodeRequestData,
+    buildBulkExportRequest,
     permissionsManager,
     resourceProviderFactory,
     destinationSelectorFactory,
@@ -104,6 +106,48 @@ define([
                 classUri: actionContext.classUri,
                 id: uri.decode(actionContext.classUri)
             });
+        });
+
+        /**
+         * Register the export action: opens the export form for a single
+         * or a bulk selection of resources.
+         *
+         * @this the action (once registered it is bound to an action object)
+         *
+         * @param {Object|Object[]} actionContext - single or multiple action contexts
+         * @param {HTMLElement} [actionContext.tree] - the tree the selection comes from
+         * @returns {Promise|null} rejects when nothing can be exported
+         */
+        binder.register('export', function exportResources(actionContext) {
+            var contexts = _.castArray(actionContext || []);
+            //the tree reference lives on the context itself (array or object),
+            //only the single-entry case may carry it on an element
+            var tree = (actionContext && actionContext.tree) ||
+                (contexts.length ? contexts[0] && contexts[0].tree : null);
+            var bulkApi = tree ? $(tree).data('jstreeBulkSelection') : null;
+
+            if (contexts.length <= 1 && !bulkApi) {
+                // single resource export: keep the legacy behaviour
+                section.current().loadContentBlock(this.url, _.pick(contexts[0] || {}, ['uri', 'classUri', 'id']));
+                return null;
+            }
+
+            var data = buildBulkExportRequest(actionContext);
+            if (!data) {
+                feedback().error(__('Unable to export: no resource selected'));
+                return Promise.reject(new Error(__('Unable to export: no resource selected')));
+            }
+
+            if (bulkApi) {
+                if (_.isFunction(bulkApi.getSelectionSummary)) {
+                    data.selection = encodeURIComponent(JSON.stringify(bulkApi.getSelectionSummary()));
+                }
+                if (_.isFunction(bulkApi.showActionContent)) {
+                    bulkApi.showActionContent();
+                }
+            }
+
+            section.current().loadContentBlock(this.url, data);
         });
 
         /**
