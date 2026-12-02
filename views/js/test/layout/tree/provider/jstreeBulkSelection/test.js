@@ -438,7 +438,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                 Math.abs(icon.getBoundingClientRect().top - label.getBoundingClientRect().top) <= 3,
                 'folder icon is aligned with its label'
             );
-            assert.equal($host.find('.selection-summary-title').text(), 'Individual resources (1)');
+            assert.equal($host.find('.selection-summary-title').text(), 'Individual items (1)');
             assert.ok($host.find('.selection-summary-individual li').text().includes('B1'));
             assert.equal($host.find('.selection-summary-count').text(), '3 resources');
             assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 3, 'actions still receive resources');
@@ -457,6 +457,84 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             assert.equal($host.find('.selection-summary-classes li').length, 0, 'clear removes listed classes');
             done();
         }, 50);
+    });
+
+    QUnit.test('no gap between Classes and Individual items sections', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree">' +
+                    '<li class="node-class" data-uri="a" data-count="2"><a>Class A</a><ul>' +
+                        '<li class="node-instance" data-uri="a1"><a>A1</a></li>' +
+                        '<li class="node-instance" data-uri="a2"><a>A2</a></li>' +
+                    '</ul></li>' +
+                    '<li class="node-class" data-uri="b" data-count="2"><a>Class B</a><ul>' +
+                        '<li class="node-instance" data-uri="b1"><a>B1</a></li>' +
+                        '<li class="node-instance" data-uri="b2"><a>B2</a></li>' +
+                    '</ul></li>' +
+                '</ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+        var $items = $tree.find('li.node-instance > a > input');
+        $items.eq(0).prop('checked', true).trigger('change');
+        $items.eq(1).prop('checked', true).trigger('change');
+        $items.eq(2).prop('checked', true).trigger('change');
+
+        var $host = $fixture.find('.bulk-selection-summary-host');
+        var classesBottom = $host.find('.selection-summary-classes')[0].getBoundingClientRect().bottom;
+        var individualTop = $host.find('.selection-summary-individual')[0].getBoundingClientRect().top;
+        assert.ok(individualTop - classesBottom <= 1, 'individual section follows classes without a gap');
+        assert.equal($host.find('.selection-summary-title').text(), 'Individual items (1)');
+    });
+
+    QUnit.test('class with unloaded members is not listed as fully selected', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree">' +
+                    '<li class="node-class" data-uri="a" data-count="3"><a>Class A</a><ul>' +
+                        '<li class="node-instance" data-uri="a1"><a>A1</a></li>' +
+                        '<li class="node-instance" data-uri="a2"><a>A2</a></li>' +
+                    '</ul></li>' +
+                '</ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+        var $items = $tree.find('li.node-instance > a > input');
+        $items.eq(0).prop('checked', true).trigger('change');
+        $items.eq(1).prop('checked', true).trigger('change');
+
+        var $host = $fixture.find('.bulk-selection-summary-host');
+        assert.equal($host.find('.selection-summary-classes li').length, 0, 'partially loaded class is not listed');
+        assert.equal($host.find('.selection-summary-individual li').length, 2, 'items stay in Individual items');
+        assert.equal($host.find('.selection-summary-title').text(), 'Individual items (2)');
     });
 
     QUnit.test('summary includes fully selected subclasses not loaded in the tree', function (assert) {
@@ -630,7 +708,11 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
 
             assert.equal($summary.find('h2').text(), 'Your selection');
             assert.equal($summary.find('.selection-summary-count').text(), '2 resources');
-            assert.equal($summary.find('.selection-summary-title').text(), 'Individual resources (2)');
+            assert.equal($summary.find('.selection-summary-title').text(), {
+                manage_items: 'Individual items (2)',
+                manage_tests: 'Individual tests (2)',
+                media_manager: 'Individual media (2)'
+            }[sectionId]);
             assert.equal($summary.find('.selection-summary-individual .resource-list li').length, 2);
             assert.equal($summary.find('.selection-summary-folder').first().text(), 'Shared reference');
             assert.equal($form.css('display'), 'none', 'resource form is hidden');
