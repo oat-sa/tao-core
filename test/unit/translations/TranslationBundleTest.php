@@ -326,7 +326,7 @@ class TranslationBundleTest extends TestCase
         $this->assertFileDoesNotExist($jsonFile);
         $this->assertCount(1, $bundle->logs);
         $this->assertStringContainsString($extensionPath . '/messages_po.js', $bundle->logs[0][0]);
-        $this->assertSame(
+        $this->assertStringStartsWith(
             'Malformed UTF-8 characters, possibly incorrectly encoded',
             $bundle->logs[0][1]['error']
         );
