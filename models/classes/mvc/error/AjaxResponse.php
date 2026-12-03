@@ -29,6 +29,9 @@ class AjaxResponse extends ResponseAbstract
             ],
             "message" => $message,
         ];
+        if ($this->httpCode === 403) {
+            $response['data']['authenticated'] = !\common_session_SessionManager::isAnonymous();
+        }
         new \common_AjaxResponse($response);
     }
 }
