@@ -31,6 +31,7 @@ define([
         var classMembers = {};
         var classParents = {};
         var classLabels = {};
+        var classMembersComplete = {};
         var selectionVersion = 0;
         var loading = false;
         var summary = null;
@@ -38,6 +39,7 @@ define([
         var $clearControl = null;
         var actionManagerRef = null;
         var lastNodeContext = {};
+        var lastNodeContextStale = false;
         var disabledContentActions = {};
         var multiSelectDisableThreshold = 2;
 
@@ -66,13 +68,25 @@ define([
             return _.values(catalog);
         }
 
+        function getNodeContextUri(nodeContext) {
+            return nodeContext && (nodeContext.uri || nodeContext.id || nodeContext.classUri);
+        }
+
+        function getValidLastNodeContext() {
+            if (lastNodeContextStale) {
+                return {};
+            }
+            return lastNodeContext;
+        }
+
         function getActionContext(nodeContext) {
             if (nodeContext) {
                 lastNodeContext = nodeContext;
+                lastNodeContextStale = false;
             }
             var selection = getBulkSelection();
             var actionContext = selection.length === 1 ? selection[0] :
-                selection.length ? selection : lastNodeContext;
+                selection.length ? selection : getValidLastNodeContext();
             actionContext.tree = $container[0];
             return actionContext;
         }
@@ -254,6 +268,8 @@ define([
         }
 
         function syncDom() {
+            classMembersComplete = {};
+
             $container.find('li.node-class:not(.private)').each(function () {
                 var $class = $(this);
                 var classUri = $class.data('uri');
@@ -266,8 +282,9 @@ define([
                 if (classUri && parentUri) {
                     classParents[classUri] = parentUri;
                 }
-                if (classUri && !_.has(classMembers, classUri)) {
+                if (classUri) {
                     members = getLoadedClassMembers($class);
+                    classMembersComplete[classUri] = members !== null;
                     if (members !== null) {
                         classMembers[classUri] = members;
                     }
@@ -310,8 +327,45 @@ define([
             });
         }
 
+        function syncCatalogWithLoadedTree() {
+            var loadedUris = {};
+            var changed = false;
+
+            $container.find('li.node-instance:not(.private)').each(function () {
+                var nodeUri = $(this).data('uri');
+                if (nodeUri) {
+                    loadedUris[nodeUri] = true;
+                }
+            });
+
+            _.forEach(_.keys(catalog), function (itemUri) {
+                var item = catalog[itemUri];
+                var classUri = item && item.classUri;
+                var knownMembers = classMembers[classUri];
+
+                if (loadedUris[itemUri]) {
+                    return;
+                }
+                if (classUri && classMembersComplete[classUri] && _.isArray(knownMembers) &&
+                    !_.includes(knownMembers, itemUri)) {
+                    delete catalog[itemUri];
+                    changed = true;
+                }
+            });
+
+            if (changed && _.isEmpty(catalog)) {
+                lastNodeContextStale = true;
+            }
+
+            return changed;
+        }
+
         function syncDomAndSummary() {
             syncDom();
+            if (syncCatalogWithLoadedTree()) {
+                emitChange();
+                return;
+            }
             if (summary) {
                 updateSummary();
             }
@@ -644,6 +698,7 @@ define([
 
         function removeFromCatalogByNodes(nodes) {
             var changed = false;
+            var removedContext = false;
             _.forEach(_.castArray(nodes), function (node) {
                 var itemUri = _.isString(node) ? node : node && (node.uri || node.id);
                 var removedUris = (classMembers[itemUri] || [itemUri]).slice();
@@ -652,6 +707,9 @@ define([
                         delete catalog[removedUri];
                         changed = true;
                     }
+                    if (removedUri && removedUri === getNodeContextUri(lastNodeContext)) {
+                        removedContext = true;
+                    }
                     _.forEach(classMembers, function (members) {
                         _.remove(members, function (member) { return member === removedUri; });
                     });
@@ -659,7 +717,13 @@ define([
                 if (itemUri && classMembers[itemUri]) {
                     delete classMembers[itemUri];
                 }
+                if (itemUri && itemUri === getNodeContextUri(lastNodeContext)) {
+                    removedContext = true;
+                }
             });
+            if (removedContext && _.isEmpty(catalog)) {
+                lastNodeContextStale = true;
+            }
             if (changed) {
                 selectionVersion++;
                 syncDom();
@@ -707,7 +771,7 @@ define([
 
             treeCallbacks.onload = function (tree) {
                 userOnload.call(this, tree);
-                syncDom();
+                syncDomAndSummary();
                 initSummary();
                 syncContentActions();
             };

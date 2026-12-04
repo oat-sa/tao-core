@@ -4,7 +4,7 @@
 define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, createBulkSelection) {
     'use strict';
 
-    QUnit.test('checkbox is on the right side and vertically centered in the resource row', function (assert) {
+    QUnit.test('checkboxes share a right edge at every tree depth and stay vertically centered', function (assert) {
         var $fixture = $('#qunit-fixture');
         var callbacks = {
             onparse: function (html) { return $(html); },
@@ -19,30 +19,39 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         $fixture.html(
             '<div class="section-container"><div id="panel-manage_items">' +
                 '<div class="content-container"><div class="content-block"></div></div>' +
-                '<div class="tree"><ul class="ltr"><li class="node-instance" data-uri="one">' +
-                    '<a><ins></ins>Resource</a></li></ul></div>' +
+                '<div class="tree"><ul class="ltr">' +
+                    '<li class="node-class open" data-uri="root"><a><ins></ins>Root</a><ul>' +
+                        '<li class="node-instance" data-uri="one"><a><ins></ins>Resource</a></li>' +
+                        '<li class="node-class open" data-uri="folder"><a><ins></ins>Folder</a><ul>' +
+                            '<li class="node-instance" data-uri="two">' +
+                                '<a class="clicked"><ins></ins>Nested resource</a></li>' +
+                        '</ul></li>' +
+                    '</ul></li>' +
+                '</ul></div>' +
             '</div></div>'
         );
         var $tree = $fixture.find('.tree');
         createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
         callbacks.onload();
 
-        var anchor = $tree.find('.node-instance > a')[0];
-        var checkbox = $tree.find('.bulk-select-checkbox')[0];
-        var rowRect = anchor.getBoundingClientRect();
-        var checkboxRect = checkbox.getBoundingClientRect();
-        assert.ok(
-            Math.abs((rowRect.top + rowRect.height / 2) - (checkboxRect.top + checkboxRect.height / 2)) <= 1,
-            'checkbox and resource row have the same vertical center'
-        );
-        assert.ok(
-            checkboxRect.left > rowRect.left + rowRect.width / 2,
-            'checkbox is in the right half of the resource row'
-        );
-        assert.ok(
-            rowRect.right - checkboxRect.right <= 8,
-            'checkbox is aligned to the right edge of the resource row'
-        );
+        var $checkboxes = $tree.find('.bulk-select-checkbox');
+        assert.strictEqual($checkboxes.length, 4, 'both classes and resources have checkboxes');
+
+        var rightEdge = $checkboxes[0].getBoundingClientRect().right;
+        $checkboxes.each(function () {
+            var rowRect = this.parentElement.getBoundingClientRect();
+            var checkboxRect = this.getBoundingClientRect();
+            var uri = this.parentElement.parentElement.getAttribute('data-uri');
+            assert.ok(
+                Math.abs((rowRect.top + rowRect.height / 2) - (checkboxRect.top + checkboxRect.height / 2)) <= 1,
+                uri + ': checkbox and row have the same vertical center'
+            );
+            assert.ok(
+                checkboxRect.left > rowRect.left + rowRect.width / 2 && rowRect.right - checkboxRect.right <= 8,
+                uri + ': checkbox is at the right edge of the row'
+            );
+            assert.ok(Math.abs(checkboxRect.right - rightEdge) <= 0.5, uri + ': checkbox shares the tree column');
+        });
     });
 
     QUnit.test('selection keeps navigation at least viewport height', function (assert) {
@@ -564,6 +573,59 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                     done();
                 }
             }, 50);
+        }, 50);
+    });
+
+    QUnit.test('reload and delete keep action context aligned with visible selection', function (assert) {
+        var done = assert.async();
+        var $fixture = $('#qunit-fixture');
+        var handlers = {};
+        var currentContext;
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function (events, callback) { handlers[events] = callback; },
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function (context) { currentContext = context; }
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<div class="section-trees"><ul class="tree"><li class="node-class" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                    '<li class="node-instance" data-uri="one" data-signature="sig-one"><a>One</a></li>' +
+                    '<li class="node-instance" data-uri="two" data-signature="sig-two"><a>Two</a></li>' +
+                '</ul></li></ul></div>' +
+            '</div></div>'
+        );
+
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items', rootClassUri: 'root'}).attach(callbacks, actions);
+        callbacks.onload();
+
+        setTimeout(function () {
+            var $items = $tree.find('li.node-instance > a > input');
+            var bulk = $tree.data('jstreeBulkSelection');
+
+            $items.eq(0).prop('checked', true).trigger('change');
+            $items.eq(1).prop('checked', true).trigger('change');
+            assert.equal(bulk.getBulkSelection().length, 2, 'both visible resources are selected');
+            assert.ok($.isArray(currentContext), 'bulk context contains multiple resources');
+
+            $tree.find('li.node-instance[data-uri="one"]').remove();
+            $tree.find('li.node-class[data-uri="parent"]').attr('data-count', '1');
+            bulk.afterNodesLoaded();
+
+            assert.equal(bulk.getBulkSelection().length, 1, 'reload drops removed resource from selection model');
+            assert.equal(currentContext.id, 'two', 'single remaining visible resource is the action context');
+
+            handlers.removeNodes(currentContext, [{uri: 'two'}]);
+            assert.strictEqual(currentContext.id, undefined, 'deleting the last selected resource removes stale action target');
+            assert.strictEqual(currentContext.tree, $tree[0], 'tree context stays available for follow-up actions');
+            done();
         }, 50);
     });
 
