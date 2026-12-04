@@ -211,6 +211,22 @@
     .node-instance ins {
         background-image: none;
     }
+    .node-instance > a.bulk-selectable,
+    .node-class > a.bulk-selectable {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        box-sizing: border-box;
+
+        > .bulk-select-checkbox {
+            flex-shrink: 0;
+            margin: 0 0 0 auto;
+        }
+
+        &::after {
+            display: none;
+        }
+    }
     ul li a.loading ins {
         background-image: url("throbber.gif") !important;
         background-position: 0 0 !important;
