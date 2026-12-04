@@ -1,13 +1,20 @@
 .tree .node-instance > a.bulk-selectable,
 .tree .node-class > a.bulk-selectable {
-    display: inline-flex;
+    display: flex;
     align-items: center;
+    width: 100%;
+    box-sizing: border-box;
 }
 
 .tree .node-instance > a.bulk-selectable > .bulk-select-checkbox,
 .tree .node-class > a.bulk-selectable > .bulk-select-checkbox {
     flex-shrink: 0;
-    margin: 0 6px 0 0;
+    margin: 0 0 0 auto;
+}
+
+.tree .node-instance > a.bulk-selectable::after,
+.tree .node-class > a.bulk-selectable::after {
+    display: none;
 }
 
 .bulk-selection-clear-control {
