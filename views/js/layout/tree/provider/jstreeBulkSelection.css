@@ -1,0 +1,80 @@
+.tree .node-instance > a.bulk-selectable,
+.tree .node-class > a.bulk-selectable {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.tree .node-instance > a.bulk-selectable > .bulk-select-checkbox,
+.tree .node-class > a.bulk-selectable > .bulk-select-checkbox {
+    flex-shrink: 0;
+    margin: 0 0 0 auto;
+}
+
+.tree .node-instance > a.bulk-selectable::after,
+.tree .node-class > a.bulk-selectable::after {
+    display: none;
+}
+
+.bulk-selection-clear-control {
+    padding: 4px 8px;
+}
+
+.bulk-selection-clear-control a {
+    text-decoration: underline;
+}
+
+.content-container > .content-block.bulk-selection-content-hidden {
+    display: none;
+}
+
+.content-panel:has(> .content-container > .resource-selection-summary:not(.hidden)) {
+    min-height: calc(100vh - var(--header-bar-height, 64px) - var(--footer-bar-height, 34px));
+}
+
+.bulk-selection-summary-host.resource-selection-summary {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 20px;
+}
+
+.bulk-selection-summary-host .selection-summary-panel {
+    width: 100%;
+    max-width: 540px;
+    background: var(--sub-form-background, #f2f1f0);
+    border: 1px solid var(--section-border-color, #ddd);
+}
+
+.bulk-selection-summary-host.resource-selection-summary .selection-summary-overview {
+    margin: 0 20px;
+    padding: 16px 0;
+}
+
+.bulk-selection-summary-host .list-container {
+    padding: 0 20px 12px;
+}
+
+.bulk-selection-summary-host .container-title h6 {
+    margin: 10px 0 6px;
+    font-size: 1.2rem;
+}
+
+.bulk-selection-summary-host.resource-selection-summary .selection-summary-item-label {
+    color: inherit;
+}
+
+.bulk-selection-summary-host.resource-selection-summary .resource-list li {
+    height: auto;
+    border: 0;
+}
+
+.bulk-selection-summary-host.resource-selection-summary .resource-list li a {
+    min-height: 0;
+    padding: 4px 0;
+}
+
+.bulk-selection-summary-host.resource-selection-summary .selection-summary-classes .icon-folder {
+    color: var(--tree-folder-color, #d8ae5b);
+}
