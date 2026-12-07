@@ -250,6 +250,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                 addAction('nav-move-all', 'moveTo', true, 'WRITE');
                 addAction('nav-import', 'loadClass', false);
                 addAction('nav-new', 'subClass', false);
+                addAction('nav-other', 'load', false);
                 permissions.setSupportedRights(['READ', 'WRITE']);
                 permissions.addPermissions(one, ['READ', 'WRITE']);
                 permissions.addPermissions(two, ['READ', 'WRITE']);
@@ -273,6 +274,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                 assert.ok(manager.getBy('item-export-all').state.hidden, 'bulk export is hidden for a single selected resource');
                 assert.ok(manager.getBy('nav-import').state.hidden, 'import is hidden during selection');
                 assert.ok(manager.getBy('nav-new').state.hidden, 'new class is hidden during selection');
+                assert.ok(manager.getBy('nav-other').state.hidden, 'unrelated load actions are hidden during selection');
                 assert.strictEqual($navi.children('.section-trees')[0], $trees[0], 'tree container is unchanged');
                 assert.strictEqual($navi.children('.tree-action-bar-box')[0], $bar[0], 'action bar container is unchanged');
 
@@ -283,6 +285,9 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                 assert.ok(manager.getBy('nav-move').state.hidden, 'ACL denial hides single-resource move');
                 assert.notOk(manager.getBy('item-export').state.hidden, 'allowed export remains visible');
                 assert.notOk(manager.getBy('nav-copy').state.hidden, 'allowed copy remains visible');
+                permissions.addPermissions(one, ['WRITE']);
+                manager.updateContext(bulk.getActionContext());
+                assert.ok(manager.getBy('item-export').state.hidden, 'single-resource export requires READ');
                 permissions.addPermissions(one, ['READ', 'WRITE']);
                 $items.eq(1).prop('checked', true).trigger('change');
                 assert.notOk(manager.getBy('nav-delete-all').state.hidden, 'bulk delete follows the existing action');
@@ -299,7 +304,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                 permissions.addPermissions(two, ['WRITE']);
                 manager.updateContext(bulk.getActionContext());
                 assert.ok(manager.getBy('item-export').state.hidden, 'ACL denial hides QTI export');
-                assert.ok(manager.getBy('item-export-all').state.hidden, 'revoking READ hides multi-resource export');
+                assert.ok(manager.getBy('item-export-all').state.hidden, 'bulk export requires READ on every resource');
                 permissions.addPermissions(two, ['READ', 'WRITE']);
                 manager.updateContext(bulk.getActionContext());
                 assert.notOk(manager.getBy('item-export-all').state.hidden,
