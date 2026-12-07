@@ -1,3 +1,7 @@
+.tree li:has(> a.bulk-selectable) {
+    margin-right: 0;
+}
+
 .tree .node-instance > a.bulk-selectable,
 .tree .node-class > a.bulk-selectable {
     display: flex;
