@@ -267,7 +267,7 @@ define([
             }
             getSectionPanel().find('.tree-action-bar .action').each(function () {
                 var action = actionManagerRef.getBy(this.id);
-                if (action && !_.includes(allowedBindings, action.binding)) {
+                if (action && action.id !== 'item-export' && !_.includes(allowedBindings, action.binding)) {
                     return action.state.hidden = true;
                 }
             });
