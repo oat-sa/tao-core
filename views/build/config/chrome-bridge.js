@@ -8,6 +8,21 @@
 (function(){
     'use strict';
 
+    // grunt-contrib-qunit injects this bridge into every frame via
+    // page.evaluateOnNewDocument (see grunt-contrib-qunit/tasks/qunit.js:401).
+    // Its wrapper defers the bridge to DOMContentLoaded when window.QUnit is
+    // absent at document-creation time. Test fixture frames (e.g. the
+    // iframeResizer framecontent*.html pages and synthetic about:blank frames)
+    // never load QUnit, so the deferred bridge would run there with no QUnit
+    // and `QUnit.config` below would throw ReferenceError. Bail out in
+    // non-runner child frames that lack QUnit, before arming the load timer
+    // or touching QUnit.config. The main runner frame loads QUnit
+    // synchronously in <head>, so this only short-circuits fixture frames and
+    // keeps load-failure detection intact for the real suite.
+    if (typeof window.QUnit === 'undefined' && window !== window.top) {
+        return;
+    }
+
     /**
      * Keep track of the running tests
      * and trigger the timeout manually,
