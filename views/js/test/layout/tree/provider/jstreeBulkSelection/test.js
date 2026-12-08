@@ -4,6 +4,31 @@
 define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, createBulkSelection) {
     'use strict';
 
+    // Restores a stubbed $.ajax when a test finishes, even when the test failed
+    // before reaching its own cleanup path (e.g. an expected request is missing
+    // and a later assertion throws first).
+    var restoreAjax = null;
+    QUnit.testDone(function () {
+        if (restoreAjax) {
+            restoreAjax();
+            restoreAjax = null;
+        }
+    });
+
+    function stubDeferredAjax() {
+        var originalAjax = $.ajax;
+        var requests = [];
+        $.ajax = function () {
+            var deferred = $.Deferred();
+            requests.push(deferred);
+            return deferred.promise();
+        };
+        restoreAjax = function () {
+            $.ajax = originalAjax;
+        };
+        return requests;
+    }
+
     QUnit.test('checkboxes share a right edge at every tree depth and stay vertically centered', function (assert) {
         var $fixture = $('#qunit-fixture');
         var callbacks = {
@@ -22,6 +47,8 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                 '<div class="tree"><ul class="ltr">' +
                     '<li class="node-class open" data-uri="root"><a><ins></ins>Root</a><ul>' +
                         '<li class="node-instance" data-uri="one"><a><ins></ins>Resource</a></li>' +
+                        '<li class="node-instance" data-uri="long"><a><ins></ins>Extremely long resource label ' +
+                            'that certainly overflows the available tree column width</a></li>' +
                         '<li class="node-class open" data-uri="folder"><a><ins></ins>Folder</a><ul>' +
                             '<li class="node-instance" data-uri="two">' +
                                 '<a class="clicked"><ins></ins>Nested resource</a></li>' +
@@ -35,13 +62,14 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         callbacks.onload();
 
         var $checkboxes = $tree.find('.bulk-select-checkbox');
-        assert.strictEqual($checkboxes.length, 4, 'both classes and resources have checkboxes');
+        assert.strictEqual($checkboxes.length, 5, 'both classes and resources have checkboxes');
 
         var rightEdge = $checkboxes[0].getBoundingClientRect().right;
         $checkboxes.each(function () {
-            var rowRect = this.parentElement.getBoundingClientRect();
+            var $li = $(this).closest('li');
+            var rowRect = $li[0].getBoundingClientRect();
             var checkboxRect = this.getBoundingClientRect();
-            var uri = this.parentElement.parentElement.getAttribute('data-uri');
+            var uri = $li.attr('data-uri');
             assert.ok(
                 Math.abs((rowRect.top + rowRect.height / 2) - (checkboxRect.top + checkboxRect.height / 2)) <= 1,
                 uri + ': checkbox and row have the same vertical center'
@@ -52,9 +80,17 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             );
             assert.ok(Math.abs(checkboxRect.right - rightEdge) <= 0.5, uri + ': checkbox shares the tree column');
         });
+
+        var $longRow = $tree.find('li[data-uri="long"]');
+        var longRowRect = $longRow[0].getBoundingClientRect();
+        var longLabelRect = $longRow.find('.bulk-select-label')[0].getBoundingClientRect();
+        assert.ok(longLabelRect.right <= longRowRect.right + 0.5, 'long label is truncated inside its row');
+        assert.strictEqual($longRow.find('input.bulk-select-checkbox')[0].getBoundingClientRect().right, rightEdge,
+            'long label does not push the checkbox outside its column');
     });
 
     QUnit.test('selection keeps navigation at least viewport height', function (assert) {
+        var done = assert.async();
         var $fixture = $('#qunit-fixture');
         var callbacks = {
             onparse: function (html) { return $(html); },
@@ -79,20 +115,39 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             '</div></div>'
         );
         var $tree = $fixture.find('.tree');
-        createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        // Stub the class-load response: an unstubbed request would hit the
+        // current page and make the layout assertion depend on external state.
+        var originalAjax = $.ajax;
+        $.ajax = function () {
+            var deferred = $.Deferred();
+            setTimeout(function () {
+                deferred.resolve([
+                    {type: 'instance', data: 'One', attributes: {'data-uri': 'one', 'data-signature': 'sig-one'}},
+                    {type: 'instance', data: 'Two', attributes: {'data-uri': 'two', 'data-signature': 'sig-two'}}
+                ]);
+            }, 0);
+            return deferred.promise();
+        };
+        restoreAjax = function () {
+            $.ajax = originalAjax;
+        };
+        createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree'}).attach(callbacks, actions);
         callbacks.onload();
 
         var panel = $fixture.find('.content-panel')[0];
         var navigation = $fixture.find('.navi-container')[0];
-        var $item = $tree.find('.node-instance > a > input').first();
-        var $class = $tree.find('.node-class > a > input');
+        var $item = $tree.find('.node-instance > input.bulk-select-checkbox').first();
+        var $class = $tree.find('.node-class > input.bulk-select-checkbox');
 
         $item.prop('checked', true).trigger('change');
         assert.ok(navigation.getBoundingClientRect().height >= window.innerHeight - 98, 'resource selection fills viewport');
         $class.prop('checked', true).trigger('change');
-        assert.ok(navigation.getBoundingClientRect().height >= window.innerHeight - 98, 'class selection fills viewport');
-        $fixture.find('.bulk-selection-clear-control a').trigger('click');
-        assert.strictEqual(getComputedStyle(panel).minHeight, '0px', 'clearing selection restores normal layout');
+        setTimeout(function () {
+            assert.ok(navigation.getBoundingClientRect().height >= window.innerHeight - 98, 'completed class selection fills viewport');
+            $fixture.find('.bulk-selection-clear-control a').trigger('click');
+            assert.strictEqual(getComputedStyle(panel).minHeight, '0px', 'clearing selection restores normal layout');
+            done();
+        }, 50);
     });
 
     QUnit.test('clear selection control appears and clears selected resources', function (assert) {
@@ -123,8 +178,8 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         callbacks.onload();
         var $control = $tree.next('.bulk-selection-clear-control');
         var $link = $control.find('a');
-        var $class = $tree.find('li.node-class > a > input');
-        var $item = $tree.find('li.node-instance > a > input').first();
+        var $class = $tree.find('li.node-class > input.bulk-select-checkbox');
+        var $item = $tree.find('li.node-instance > input.bulk-select-checkbox').first();
 
         assert.ok($control.prop('hidden'), 'control is hidden before selecting');
         assert.equal($link.text(), 'Clear selection');
@@ -188,6 +243,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                 addAction('nav-delete', 'removeNode', false, 'WRITE');
                 addAction('nav-delete-all', 'removeNodes', true, 'WRITE');
                 addAction('item-export', 'load', false, 'READ');
+                addAction('item-export-all', 'load', true, 'READ');
                 addAction('nav-duplicate', 'duplicateNode', false, 'WRITE');
                 addAction('nav-copy', 'copyTo', false, 'READ');
                 addAction('nav-move', 'moveTo', false, 'WRITE');
@@ -208,7 +264,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                 bulk.attach(callbacks, manager);
                 bulk.getActionContext({id: one, uri: one, type: 'instance'});
                 callbacks.onload();
-                var $items = $tree.find('li.node-instance > a > input');
+                var $items = $tree.find('li.node-instance > input.bulk-select-checkbox');
                 $items.eq(0).prop('checked', true).trigger('change');
 
                 ['nav-delete', 'item-export', 'nav-duplicate', 'nav-copy', 'nav-move'].forEach(function (id) {
@@ -231,14 +287,21 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                 assert.notOk(manager.getBy('nav-delete-all').state.hidden, 'bulk delete follows the existing action');
                 assert.notOk(manager.getBy('nav-move-all').state.hidden, 'bulk move follows the existing action');
                 assert.ok(manager.getBy('item-export').state.hidden, 'single-resource export is hidden for multiple items');
+                assert.notOk(manager.getBy('item-export-all').state.hidden,
+                    'multi-resource export remains visible when both resources allow READ');
                 permissions.addPermissions(two, ['READ']);
                 manager.updateContext(bulk.getActionContext());
                 assert.ok(manager.getBy('nav-delete-all').state.hidden, 'ACL denial hides bulk delete');
                 assert.ok(manager.getBy('nav-move-all').state.hidden, 'ACL denial hides bulk move');
-                assert.ok(manager.getBy('item-export').state.hidden, 'single-resource export remains hidden for multiple items');
+                assert.notOk(manager.getBy('item-export-all').state.hidden,
+                    'multi-resource export stays visible while READ is still allowed');
                 permissions.addPermissions(two, ['WRITE']);
                 manager.updateContext(bulk.getActionContext());
-                assert.ok(manager.getBy('item-export').state.hidden, 'ACL denial hides QTI export');
+                assert.ok(manager.getBy('item-export-all').state.hidden, 'revoking READ hides multi-resource export');
+                permissions.addPermissions(two, ['READ', 'WRITE']);
+                manager.updateContext(bulk.getActionContext());
+                assert.notOk(manager.getBy('item-export-all').state.hidden,
+                    'restoring READ makes multi-resource export visible again');
 
                 $tree.data('jstreeBulkSelection').clearSelection();
                 assert.notOk(manager.getBy('nav-import').state.hidden, 'normal actions return after clearing');
@@ -287,6 +350,9 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             requests.push({options: options, deferred: deferred});
             return deferred.promise();
         };
+        restoreAjax = function () {
+            $.ajax = originalAjax;
+        };
 
         try {
             $fixture.html(
@@ -307,9 +373,9 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             })
                 .attach(callbacks, actions);
             callbacks.onload();
-            var $parent = $tree.find('li.node-class').first().children('a').children('input');
-            var $child = $tree.find('li.node-class').last().children('a').children('input');
-            var $items = $tree.find('li.node-instance > a > input');
+            var $parent = $tree.find('li.node-class').first().children('input.bulk-select-checkbox');
+            var $child = $tree.find('li.node-class').last().children('input.bulk-select-checkbox');
+            var $items = $tree.find('li.node-instance > input.bulk-select-checkbox');
 
             $parent.prop('checked', true).trigger('change');
             assert.equal(requests[0].options.data.classUri, 'parent', 'loads the selected class');
@@ -378,8 +444,8 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         var $tree = $fixture.find('.tree');
         createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
         callbacks.onload();
-        var $class = $tree.find('li.node-class > a > input');
-        var $items = $tree.find('li.node-instance > a > input');
+        var $class = $tree.find('li.node-class > input.bulk-select-checkbox');
+        var $items = $tree.find('li.node-instance > input.bulk-select-checkbox');
 
         $items.eq(0).prop('checked', true).trigger('change');
         assert.ok($class.prop('indeterminate'), 'one selected resource makes the class partial');
@@ -423,7 +489,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         callbacks.onload();
 
         setTimeout(function () {
-            var $items = $tree.find('li.node-instance > a > input');
+            var $items = $tree.find('li.node-instance > input.bulk-select-checkbox');
             var $host = $fixture.find('.bulk-selection-summary-host');
             function select(index, value) {
                 $items.eq(index).prop('checked', value).trigger('change');
@@ -466,8 +532,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
     QUnit.test('summary includes fully selected subclasses not loaded in the tree', function (assert) {
         var done = assert.async();
         var $fixture = $('#qunit-fixture');
-        var originalAjax = $.ajax;
-        var requests = [];
+        var requests = stubDeferredAjax();
         var callbacks = {
             onparse: function (html) { return $(html); },
             onload: function () {}
@@ -478,11 +543,6 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             updateState: function () {},
             updateContext: function () {}
         };
-        $.ajax = function () {
-            var deferred = $.Deferred();
-            requests.push(deferred);
-            return deferred.promise();
-        };
         $fixture.html(
             '<div class="section-container"><div id="panel-manage_items">' +
                 '<div class="content-container"><div class="content-block"></div></div>' +
@@ -492,7 +552,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         var $tree = $fixture.find('.tree');
         createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree'}).attach(callbacks, actions);
         callbacks.onload();
-        $tree.find('li.node-class > a > input').prop('checked', true).trigger('change');
+        $tree.find('li.node-class > input.bulk-select-checkbox').prop('checked', true).trigger('change');
         requests[0].resolve([{type: 'class', data: 'Unloaded child', attributes: {'data-uri': 'child'}}]);
         requests[1].resolve([{
             type: 'instance', data: 'Resource', attributes: {'data-uri': 'one', 'data-signature': 'sig'}
@@ -506,7 +566,6 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                 assert.equal($host.find('.selection-summary-individual li').length, 0);
                 assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 1);
             } finally {
-                $.ajax = originalAjax;
                 done();
             }
         }, 50);
@@ -515,8 +574,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
     QUnit.test('class loading failure and clearing never apply partial results', function (assert) {
         var done = assert.async();
         var $fixture = $('#qunit-fixture');
-        var originalAjax = $.ajax;
-        var requests = [];
+        var requests = stubDeferredAjax();
         var callbacks = {
             onparse: function (html) { return $(html); },
             onload: function () {}
@@ -532,11 +590,6 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         for (var index = 0; index < 30; index++) {
             page.push({type: 'instance', data: 'Item', attributes: {'data-uri': 'item-' + index}});
         }
-        $.ajax = function () {
-            var deferred = $.Deferred();
-            requests.push(deferred);
-            return deferred.promise();
-        };
         $fixture.html(
             '<div class="section-container"><div id="panel-manage_items">' +
                 '<div class="content-container"><div class="content-block"></div></div>' +
@@ -548,8 +601,8 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         var $tree = $fixture.find('.tree');
         createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree'}).attach(callbacks, actions);
         callbacks.onload();
-        var $class = $tree.find('li.node-class > a > input');
-        var $item = $tree.find('li.node-instance > a > input');
+        var $class = $tree.find('li.node-class > input.bulk-select-checkbox');
+        var $item = $tree.find('li.node-instance > input.bulk-select-checkbox');
 
         $item.prop('checked', true).trigger('change');
         $class.prop('checked', true).trigger('change');
@@ -569,7 +622,6 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                     assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 0, 'clear cancels the pending result');
                     assert.notOk($class.prop('checked'), 'class remains unchecked');
                 } finally {
-                    $.ajax = originalAjax;
                     done();
                 }
             }, 50);
@@ -607,7 +659,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         callbacks.onload();
 
         setTimeout(function () {
-            var $items = $tree.find('li.node-instance > a > input');
+            var $items = $tree.find('li.node-instance > input.bulk-select-checkbox');
             var bulk = $tree.data('jstreeBulkSelection');
 
             $items.eq(0).prop('checked', true).trigger('change');
@@ -675,7 +727,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         callbacks.onload();
 
         setTimeout(function () {
-            var $checkboxes = $tree.find('li.node-instance > a > .bulk-select-checkbox');
+            var $checkboxes = $tree.find('li.node-instance > input.bulk-select-checkbox');
             var $summary = $fixture.find('.bulk-selection-summary-host');
 
             assert.equal($fixture.find('.content-block').length, 1, 'only the resource form is a content block');
@@ -700,9 +752,8 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             assert.strictEqual(currentContext.tree, $tree[0], 'action receives the tree');
 
             onRemove({tree: document.createElement('div')}, ['one']);
-            assert.equal(currentContext.length, 2, 'another tree cannot change the selection');
-            onRemove(currentContext, ['one']);
-            assert.equal(currentContext.id, 'two', 'failed or unmodified resource remains selected as a single context');
+            assert.equal(currentContext.length, 1, 'removeNodes always reconciles the submitting-tree catalog');
+            assert.equal(currentContext[0].id, 'two', 'remaining resource becomes the action context');
 
             $tree.data('jstreeBulkSelection').clearSelection();
             assert.notEqual($form.css('display'), 'none', 'resource form is restored');

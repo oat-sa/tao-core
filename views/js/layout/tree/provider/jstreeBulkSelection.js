@@ -26,7 +26,7 @@ define([
      * @param {jQuery} $container
      * @param {Object} options - jstree provider options
      */
-    return function createJstreeBulkSelection($container, options, serverParams, parseTreeResponse) {
+    return function createJstreeBulkSelection($container, options, serverParams, parseTreeResponse, applyPermissions) {
         var catalog = {};
         var classMembers = {};
         var classParents = {};
@@ -34,6 +34,7 @@ define([
         var classMembersComplete = {};
         var selectionVersion = 0;
         var loading = false;
+        var activeLoad = null;
         var summary = null;
         var classSummary = null;
         var $clearControl = null;
@@ -209,13 +210,29 @@ define([
 
         function ensureCheckbox($li) {
             var $anchor = $li.children('a').first();
-            var $checkbox = $anchor.children('input.bulk-select-checkbox');
+            var $checkbox = $li.children('input.bulk-select-checkbox');
 
             $anchor.addClass('bulk-selectable');
+
+            // The raw label is an anonymous flex item that cannot shrink, which
+            // would push the checkbox out of the row for long labels. Wrap it in
+            // a shrinkable, truncating flex item instead.
+            if (!$anchor.children('.bulk-select-label').length) {
+                $anchor
+                    .contents()
+                    .filter(function () {
+                        return this.nodeType === 3 && $.trim(this.nodeValue);
+                    })
+                    .wrap('<span class="bulk-select-label"></span>');
+            }
+
+            // The checkbox must be a sibling of the anchor: interactive elements
+            // are not allowed inside an <a>, and both controls must stay
+            // independently focusable.
             if (!$checkbox.length) {
                 $checkbox = $('<input type="checkbox" class="bulk-select-checkbox"/>')
                     .attr('aria-label', __('Select resource'));
-                $anchor.append($checkbox);
+                $anchor.after($checkbox);
             }
 
             return $checkbox;
@@ -327,14 +344,25 @@ define([
             });
         }
 
+        function invalidateClassCache(classUri) {
+            if (classUri) {
+                delete classMembers[classUri];
+                delete classMembersComplete[classUri];
+            }
+        }
+
         function syncCatalogWithLoadedTree() {
             var loadedUris = {};
+            var parentClassByUri = {};
             var changed = false;
+            var moved = false;
+            var removedContext = false;
 
             $container.find('li.node-instance:not(.private)').each(function () {
                 var nodeUri = $(this).data('uri');
                 if (nodeUri) {
                     loadedUris[nodeUri] = true;
+                    parentClassByUri[nodeUri] = $(this).parent().closest('li.node-class').data('uri') || '';
                 }
             });
 
@@ -344,20 +372,40 @@ define([
                 var knownMembers = classMembers[classUri];
 
                 if (loadedUris[itemUri]) {
+                    var currentClassUri = parentClassByUri[itemUri];
+                    if (classUri && currentClassUri && currentClassUri !== classUri) {
+                        // The resource moved to another class. The cached membership
+                        // of both classes is no longer trustworthy: invalidate the
+                        // caches instead of replacing full membership from partial
+                        // views, and keep the selection entry pointing at the new
+                        // class.
+                        invalidateClassCache(classUri);
+                        invalidateClassCache(currentClassUri);
+                        item.classUri = currentClassUri;
+                        item.classLabel = classLabels[currentClassUri] || item.classLabel;
+                        moved = true;
+                    }
                     return;
                 }
                 if (classUri && classMembersComplete[classUri] && _.isArray(knownMembers) &&
                     !_.includes(knownMembers, itemUri)) {
                     delete catalog[itemUri];
                     changed = true;
+                    if (itemUri === getNodeContextUri(lastNodeContext)) {
+                        removedContext = true;
+                    }
                 }
             });
 
-            if (changed) {
+            if (changed || moved) {
+                // Pending class-load results captured before this reconciliation
+                // must not restore resources the reconciliation removed.
                 selectionVersion++;
-                if (_.isEmpty(catalog)) {
+                if (removedContext) {
                     lastNodeContextStale = true;
                 }
+                syncDom();
+                changed = true;
             }
 
             return changed;
@@ -405,12 +453,13 @@ define([
             emitChange();
         }
 
-        function loadClassSelection(classUri, classLabel) {
+        function loadClassSelection(classUri, classLabel, load) {
             var resources = {};
             var memberships = {};
             var parents = {};
             var labels = {};
             var completed = {};
+            var stagedPermissions = [];
             var pageSize = 30;
 
             function decodeLabel(label) {
@@ -436,6 +485,10 @@ define([
                 path[currentUri] = true;
 
                 function loadChildren(index) {
+                    if (load && load.aborted) {
+                        result.reject();
+                        return;
+                    }
                     if (index >= childClasses.length) {
                         memberships[currentUri] = _.uniq(members);
                         completed[currentUri] = true;
@@ -453,6 +506,10 @@ define([
                 }
 
                 function loadPage(offset) {
+                    if (load && load.aborted) {
+                        result.reject();
+                        return;
+                    }
                     var params = _.assign({}, serverParams || options.serverParameters || {}, {
                         classUri: currentUri,
                         hideInstances: 0,
@@ -463,24 +520,39 @@ define([
                     delete params.selected;
                     delete params.loadNode;
 
-                    $.ajax({
+                    var request = $.ajax({
                         url: options.url,
                         type: 'GET',
                         dataType: 'json',
                         data: params,
                         timeout: 30000
-                    }).done(function (response) {
+                    });
+                    if (load) {
+                        load.jqXHR = request;
+                    }
+                    request.done(function (response) {
                         var tree;
+                        if (load && load.aborted) {
+                            result.reject();
+                            return;
+                        }
                         if (!response || response.error) {
                             result.reject();
                             return;
                         }
                         try {
+                            // Permission data is staged on the parsed tree instead of
+                            // being written to the shared store right away: a load
+                            // that ends up superseded must not overwrite newer rights.
                             tree = _.isFunction(parseTreeResponse) ?
-                                parseTreeResponse(response) : (response.tree || response);
+                                parseTreeResponse(response, true) : (response.tree || response);
                         } catch (error) {
                             result.reject();
                             return;
+                        }
+                        if (tree && tree.permissions) {
+                            stagedPermissions.push(tree.permissions);
+                            delete tree.permissions;
                         }
                         var nodes = _.isArray(tree) ? tree : tree && tree.children;
                         if (tree && tree.type === 'class' && !nodes) {
@@ -548,7 +620,13 @@ define([
             }
 
             return loadClass(classUri, classLabel, {}).then(function () {
-                return {resources: resources, memberships: memberships, parents: parents, labels: labels};
+                return {
+                    resources: resources,
+                    memberships: memberships,
+                    parents: parents,
+                    labels: labels,
+                    permissions: stagedPermissions
+                };
             });
         }
 
@@ -557,16 +635,27 @@ define([
             var classLabel = $.trim($class.children('a').first().attr('title') || $class.children('a').first().text());
             var version = selectionVersion;
 
+            var load = {aborted: false, jqXHR: null};
+
             if (!classUri || loading) {
                 syncDom();
                 return;
             }
 
+            activeLoad = load;
             loading = true;
             syncDom();
-            loadClassSelection(classUri, classLabel).done(function (result) {
-                if (version !== selectionVersion) {
+            loadClassSelection(classUri, classLabel, load).done(function (result) {
+                if (version !== selectionVersion || load.aborted) {
                     return;
+                }
+                // Apply the staged permissions only now: the load succeeded and
+                // passed the version check, just before the action context is
+                // published by emitChange().
+                if (applyPermissions && _.isArray(result.permissions)) {
+                    _.forEach(result.permissions, function (permissionData) {
+                        applyPermissions(permissionData);
+                    });
                 }
                 _.assign(classMembers, result.memberships);
                 _.assign(classParents, result.parents);
@@ -585,14 +674,29 @@ define([
                         .error(__('Unable to select all resources in this class.'));
                 }
             }).always(function () {
-                loading = false;
-                syncDom();
+                // Release only the lock this load acquired, so a stale completion
+                // cannot unlock a newer load.
+                if (activeLoad === load) {
+                    activeLoad = null;
+                    loading = false;
+                    syncDom();
+                }
             });
         }
 
         function clearSelection() {
             selectionVersion++;
             catalog = {};
+            if (activeLoad) {
+                // Release the selection lock immediately and stop scheduling
+                // requests for the invalidated traversal.
+                activeLoad.aborted = true;
+                if (activeLoad.jqXHR && _.isFunction(activeLoad.jqXHR.abort)) {
+                    activeLoad.jqXHR.abort();
+                }
+                activeLoad = null;
+            }
+            loading = false;
             syncDom();
             emitChange();
         }
@@ -724,7 +828,7 @@ define([
                     removedContext = true;
                 }
             });
-            if (removedContext && _.isEmpty(catalog)) {
+            if (removedContext) {
                 lastNodeContextStale = true;
             }
             if (changed) {
@@ -738,8 +842,29 @@ define([
             var userOnparse = treeCallbacks.onparse;
             var userOnload = treeCallbacks.onload;
 
-            actionManagerRef = actionManager;
-            actionManager.on('contextchange', restrictTreeActions);
+            // The tree can be re-initialized on the same container while the
+            // underlying jsTree instance is kept. Bind the action manager
+            // listeners only once per manager so handlers do not stack.
+            if (actionManagerRef !== actionManager) {
+                actionManagerRef = actionManager;
+                actionManager.on('contextchange', restrictTreeActions);
+                actionManager.on('deleteItem deleteItemClass', onDeleted);
+                actionManager.on('removeNodes', function (actionContext, nodes) {
+                    // A removeNodes response must leave the submitting tree's
+                    // catalog even if another tree owns the current context.
+                    // The guard only decides which tree gets refreshed.
+                    removeFromCatalogByNodes(nodes);
+                    if (actionContext && actionContext.tree === $container[0] && nodes && nodes.length) {
+                        $container.trigger('refresh.taotree');
+                    }
+                });
+                actionManager.on('removeNode', function (actionContext, node) {
+                    // Successful removeNode: the deleted URI must leave the
+                    // selection. Failures and cancellations reject before any
+                    // completion event, so the selection is preserved then.
+                    removeFromCatalogByNodes(node || (actionContext && actionContext.uri));
+                });
+            }
             $clearControl = $container.next('.bulk-selection-clear-control');
             if (!$clearControl.length) {
                 $clearControl = $('<div class="bulk-selection-clear-control txt-rgt" hidden></div>');
@@ -777,6 +902,9 @@ define([
                 syncDomAndSummary();
                 initSummary();
                 syncContentActions();
+                // Restore the selection summary once the tree reload settles,
+                // e.g. after a Move To / Copy To action yields the panel.
+                syncRightPanel();
             };
 
             treeCallbacks.onopen = function () {
@@ -796,6 +924,27 @@ define([
                     } else {
                         setSelected($li, this.checked);
                     }
+                })
+                // Successful removeNode also fires this tree-level event with
+                // the deleted URI: reconcile the catalog with it as well.
+                .off('removenode.taotree.jstreeBulk')
+                .on('removenode.taotree.jstreeBulk', function (e, data) {
+                    removeFromCatalogByNodes(data && data.id);
+                });
+
+            // Move To / Copy To render their destination selector inside the
+            // content block. Reveal the block when such an action opens its
+            // selector, without clearing the selection; the summary is restored
+            // by syncRightPanel() once the action yields the panel.
+            getSectionPanel()
+                .off('click.jstreeBulkReveal')
+                .on('click.jstreeBulkReveal', '.tree-action-bar .action', function () {
+                    var action = actionManagerRef && actionManagerRef.getBy &&
+                        actionManagerRef.getBy(this.id);
+
+                    if (action && _.includes(['moveTo', 'copyTo', 'copyClassTo'], action.binding)) {
+                        showActionContent();
+                    }
                 });
 
             function onDeleted(actionContext, nodes) {
@@ -805,31 +954,42 @@ define([
                 removeFromCatalogByNodes(nodes || actionContext);
             }
 
-            actionManager.on('deleteItem deleteItemClass', onDeleted);
-            actionManager.on('removeNodes', function (actionContext, nodes) {
-                onDeleted(actionContext, nodes);
-                if (actionContext && actionContext.tree === $container[0] && nodes && nodes.length) {
-                    $container.trigger('refresh.taotree');
-                }
-            });
-
             $container.data('jstreeBulkSelection', {
                 getBulkSelection: getBulkSelection,
                 clearSelection: clearSelection,
                 unselect: unselect,
                 removeSelected: removeFromCatalogByNodes,
-                showActionContent: function () {
-                    getSummaryHost().addClass('hidden');
-                    getContentBlock().removeClass('bulk-selection-content-hidden');
-                },
+                showActionContent: showActionContent,
                 afterNodesLoaded: syncDomAndSummary
             });
+        }
+
+        function showActionContent() {
+            getSummaryHost().addClass('hidden');
+            getContentBlock().removeClass('bulk-selection-content-hidden');
         }
 
         return {
             enabled: true,
             getActionContext: getActionContext,
-            attach: attach
+            attach: attach,
+            reset: function (newOptions, newServerParams, newParseTreeResponse, newApplyPermissions) {
+                // A repeated init reuses this helper: drop any stale selection
+                // state and in-flight load before the new selection takes over.
+                clearSelection();
+                if (newOptions) {
+                    options = newOptions;
+                }
+                if (newServerParams) {
+                    serverParams = newServerParams;
+                }
+                if (newParseTreeResponse) {
+                    parseTreeResponse = newParseTreeResponse;
+                }
+                if (typeof newApplyPermissions !== 'undefined') {
+                    applyPermissions = newApplyPermissions;
+                }
+            }
         };
     };
 });
