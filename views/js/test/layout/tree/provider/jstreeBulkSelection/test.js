@@ -67,7 +67,10 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         var rightEdge = $checkboxes[0].getBoundingClientRect().right;
         $checkboxes.each(function () {
             var $li = $(this).closest('li');
-            var rowRect = $li[0].getBoundingClientRect();
+            // The visible row is the anchor line: the li also contains the
+            // nested subtree, whose height must not affect row alignment.
+            var $row = $li.children('a').first();
+            var rowRect = $row[0].getBoundingClientRect();
             var checkboxRect = this.getBoundingClientRect();
             var uri = $li.attr('data-uri');
             assert.ok(
@@ -561,7 +564,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         var $tree = $fixture.find('.tree');
         createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
         callbacks.onload();
-        var $items = $tree.find('li.node-instance > a > input');
+        var $items = $tree.find('li.node-instance > input.bulk-select-checkbox');
         $items.eq(0).prop('checked', true).trigger('change');
         $items.eq(1).prop('checked', true).trigger('change');
         $items.eq(2).prop('checked', true).trigger('change');
@@ -603,7 +606,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         var $tree = $fixture.find('.tree');
         createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
         callbacks.onload();
-        var $items = $tree.find('li.node-instance > a > input');
+        var $items = $tree.find('li.node-instance > input.bulk-select-checkbox');
         $items.eq(0).prop('checked', true).trigger('change');
         $items.eq(1).prop('checked', true).trigger('change');
 
@@ -843,8 +846,8 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             assert.strictEqual(currentContext.tree, $tree[0], 'action receives the tree');
 
             onRemove({tree: document.createElement('div')}, ['one']);
-            assert.equal(currentContext.length, 1, 'removeNodes always reconciles the submitting-tree catalog');
-            assert.equal(currentContext[0].id, 'two', 'remaining resource becomes the action context');
+            assert.equal(currentContext.id, 'two', 'removeNodes always reconciles the submitting-tree catalog');
+            assert.strictEqual(currentContext.tree, $tree[0], 'remaining resource becomes the action context');
 
             $tree.data('jstreeBulkSelection').clearSelection();
             assert.notEqual($form.css('display'), 'none', 'resource form is restored');
