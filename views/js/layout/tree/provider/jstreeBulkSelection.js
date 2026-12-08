@@ -109,6 +109,36 @@ define([
             return value;
         }
 
+        // A deletion reported while a class load is in flight can arrive as the
+        // encoded DOM id of a resource that is only staged by that load (it is
+        // not in the catalog yet): resolve it against the pending load's own
+        // identities before comparing.
+        function getPendingLoadKey(load, value) {
+            if (!load || !_.isString(value)) {
+                return null;
+            }
+            var candidates = [value];
+            try {
+                var decoded = uri.decode(value);
+                if (decoded && decoded !== value) {
+                    candidates.push(decoded);
+                }
+            } catch (e) {
+                // keep the original value
+            }
+            var encoded = getEncodedUri(value);
+            if (encoded !== value) {
+                candidates.push(encoded);
+            }
+            return _.find(candidates, function (candidate) {
+                if (candidate === load.classUri) {
+                    return true;
+                }
+                return (load.stagedUris && load.stagedUris[candidate]) ||
+                       (load.queued && load.queued[candidate]);
+            }) || null;
+        }
+
         function getValidLastNodeContext() {
             if (lastNodeContextStale) {
                 return {};
@@ -986,8 +1016,7 @@ define([
                 itemUri = getCatalogKey(itemUri);
                 var load = activeLoad;
                 if (load && (itemUri === load.classUri ||
-                    (load.stagedUris && load.stagedUris[itemUri]) ||
-                    (load.queued && load.queued[itemUri]) ||
+                    getPendingLoadKey(load, itemUri) ||
                     isInClass(itemUri, load.classUri) ||
                     isInClass(load.classUri, itemUri))) {
                     // The deletion touches the resource, the loading class or its
