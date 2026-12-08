@@ -353,8 +353,11 @@ define([
                 }
             });
 
-            if (changed && _.isEmpty(catalog)) {
-                lastNodeContextStale = true;
+            if (changed) {
+                selectionVersion++;
+                if (_.isEmpty(catalog)) {
+                    lastNodeContextStale = true;
+                }
             }
 
             return changed;
