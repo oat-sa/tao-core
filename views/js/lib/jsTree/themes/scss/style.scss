@@ -211,21 +211,42 @@
     .node-instance ins {
         background-image: none;
     }
+    li:has(> a.bulk-selectable) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        margin-right: 0;
+
+        > ul {
+            flex-basis: 100%;
+        }
+    }
     .node-instance > a.bulk-selectable,
     .node-class > a.bulk-selectable {
         display: flex;
         align-items: center;
-        width: 100%;
+        flex: 1 1 auto;
+        min-width: 0;
         box-sizing: border-box;
 
-        > .bulk-select-checkbox {
-            flex-shrink: 0;
-            margin: 0 0 0 auto;
+        // The label is a shrinkable flex item so a long label truncates
+        // instead of pushing the checkbox outside the row.
+        > .bulk-select-label {
+            flex: 0 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
         &::after {
             display: none;
         }
+    }
+    .node-instance > input.bulk-select-checkbox,
+    .node-class > input.bulk-select-checkbox {
+        flex-shrink: 0;
+        margin: 0 4px 0 8px;
     }
     ul li a.loading ins {
         background-image: url("throbber.gif") !important;

@@ -1,19 +1,40 @@
+/* The row is the list item: the anchor shrinks and the checkbox sits beside it
+ * as a sibling, so both stay independently focusable and the HTML stays valid. */
 .tree li:has(> a.bulk-selectable) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     margin-right: 0;
+}
+
+/* Nested class lists wrap to their own line below the row. */
+.tree li:has(> a.bulk-selectable) > ul {
+    flex-basis: 100%;
 }
 
 .tree .node-instance > a.bulk-selectable,
 .tree .node-class > a.bulk-selectable {
     display: flex;
     align-items: center;
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
     box-sizing: border-box;
 }
 
-.tree .node-instance > a.bulk-selectable > .bulk-select-checkbox,
-.tree .node-class > a.bulk-selectable > .bulk-select-checkbox {
+/* The label must be able to shrink, otherwise a long label pushes the
+ * checkbox out of its column. */
+.tree .bulk-select-label {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tree .node-instance > input.bulk-select-checkbox,
+.tree .node-class > input.bulk-select-checkbox {
     flex-shrink: 0;
-    margin: 0 0 0 auto;
+    margin: 0 4px 0 8px;
 }
 
 .tree .node-instance > a.bulk-selectable::after,
