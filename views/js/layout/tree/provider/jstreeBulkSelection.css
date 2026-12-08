@@ -7,16 +7,24 @@
     margin-right: 0;
 }
 
-/* Nested class lists wrap to their own line below the row. */
+/* Nested class lists wrap to their own line below the row. The subtree must
+ * be able to shrink below its content (a long label would otherwise widen the
+ * whole column) and must not add a right margin, so every checkbox column
+ * stays aligned across tree depths. */
 .tree li:has(> a.bulk-selectable) > ul {
     flex-basis: 100%;
+    min-width: 0;
+    margin-right: 0;
 }
 
 .tree .node-instance > a.bulk-selectable,
 .tree .node-class > a.bulk-selectable {
     display: flex;
     align-items: center;
-    flex: 1 1 auto;
+    /* A zero flex basis keeps the anchor on the checkbox's line: a
+     * content-sized basis would exceed the row width, wrap the checkbox
+     * to its own line and let the long label overflow instead of shrinking. */
+    flex: 1 1 0%;
     min-width: 0;
     box-sizing: border-box;
 }
@@ -102,8 +110,12 @@
     flex: none;
 }
 
+/* Top spacing is a padding, not a margin: a collapsed-through top margin
+   leaks outside the section and opens a gap between the Classes and
+   Individual items list containers. */
 .bulk-selection-summary-host .container-title h6 {
-    margin: 10px 0 6px;
+    margin: 0 0 6px;
+    padding-top: 10px;
     font-size: 1.2rem;
 }
 

@@ -217,15 +217,23 @@
         align-items: center;
         margin-right: 0;
 
+        // The subtree wraps to its own line, must shrink below its content
+        // (a long label would otherwise widen the whole column) and must not
+        // add a right margin, so checkbox columns stay aligned across depths.
         > ul {
             flex-basis: 100%;
+            min-width: 0;
+            margin-right: 0;
         }
     }
     .node-instance > a.bulk-selectable,
     .node-class > a.bulk-selectable {
         display: flex;
         align-items: center;
-        flex: 1 1 auto;
+        // A zero flex basis keeps the anchor on the checkbox's line: a
+        // content-sized basis would exceed the row width, wrap the checkbox
+        // to its own line and let a long label overflow instead of shrinking.
+        flex: 1 1 0%;
         min-width: 0;
         box-sizing: border-box;
 
