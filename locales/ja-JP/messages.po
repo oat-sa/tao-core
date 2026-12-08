@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: tao-open-source\n"
-"PO-Revision-Date: 2026-11-17 08:16\n"
+"PO-Revision-Date: 2026-12-08 10:02\n"
 "Last-Translator: TAO Translation Team <translation@tao.lu>\n"
 "MIME-Version: 1.0\n"
 "Language: ja\n"
@@ -1708,7 +1708,7 @@ msgid "No action specified"
 msgstr "指定された操作はありません"
 
 msgid "No assets match your search."
-msgstr "検索に一致するアセットはありません。"
+msgstr "検索に一致するメディアはありません。"
 
 msgid "No client translation bundles updated"
 msgstr "クライアント翻訳バンドルは更新されません"
@@ -1949,7 +1949,7 @@ msgid "Please select a language."
 msgstr "言語を選択してください."
 
 msgid "Please select an image file from the resource manager. You can add files from your computer with the button \"Add file(s)\"."
-msgstr "Please select an image file from the resource manager. You can add files from your PC with the button \"Add file(s)\"."
+msgstr "画像ファイルを選択してください。「ファイル追加」ボタンで新規画像を追加できます。"
 
 msgid "Please set 'min' and/or 'max' options!"
 msgstr "'min' または 'max' オプションを設定してください！"
@@ -2778,7 +2778,7 @@ msgid "Unable to save resource."
 msgstr "リソースを保存できません"
 
 msgid "Unable to search assets. Please try again."
-msgstr "アセットを検索できませんでした。もう一度お試しください。"
+msgstr "メディアを検索できませんでした。もう一度お試しください。"
 
 msgid "unable to search into notification."
 msgstr "通知の検索ができません"
