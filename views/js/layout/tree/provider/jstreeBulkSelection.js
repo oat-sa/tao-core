@@ -735,8 +735,9 @@ define([
                         }
                         if (load) {
                             // Track the resources staged so far: a concurrent removal
-                            // of one of them must invalidate this traversal.
-                            load.stagedUris = _.keys(resources);
+                            // of one of them must invalidate this traversal. Keep the
+                            // map shape (uri -> truthy) the invalidation check indexes.
+                            load.stagedUris = _.assign({}, resources);
                         }
                     }).fail(function () { result.reject(); });
                 }
