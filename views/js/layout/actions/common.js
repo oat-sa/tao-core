@@ -29,6 +29,7 @@ define([
     'layout/section',
     'layout/actions/binder',
     'layout/actions/removeNodeRequestData',
+    'layout/actions/buildBulkExportRequest',
     'layout/permissions',
     'provider/resources',
     'ui/destination/selector',
@@ -46,6 +47,7 @@ define([
     section,
     binder,
     removeNodeRequestData,
+    buildBulkExportRequest,
     permissionsManager,
     resourceProviderFactory,
     destinationSelectorFactory,
@@ -104,6 +106,48 @@ define([
                 classUri: actionContext.classUri,
                 id: uri.decode(actionContext.classUri)
             });
+        });
+
+        /**
+         * Register the export action: opens the export form for a single
+         * or a bulk selection of resources.
+         *
+         * @this the action (once registered it is bound to an action object)
+         *
+         * @param {Object|Object[]} actionContext - single or multiple action contexts
+         * @param {HTMLElement} [actionContext.tree] - the tree the selection comes from
+         * @returns {Promise|null} rejects when nothing can be exported
+         */
+        binder.register('export', function exportResources(actionContext) {
+            var contexts = _.castArray(actionContext || []);
+            //the tree reference lives on the context itself (array or object),
+            //only the single-entry case may carry it on an element
+            var tree = (actionContext && actionContext.tree) ||
+                (contexts.length ? contexts[0] && contexts[0].tree : null);
+            var bulkApi = tree ? $(tree).data('jstreeBulkSelection') : null;
+
+            if (contexts.length <= 1 && !bulkApi) {
+                // single resource export: keep the legacy behaviour
+                section.current().loadContentBlock(this.url, _.pick(contexts[0] || {}, ['uri', 'classUri', 'id']));
+                return null;
+            }
+
+            var data = buildBulkExportRequest(actionContext);
+            if (!data) {
+                feedback().error(__('Unable to export: no resource selected'));
+                return Promise.reject(new Error(__('Unable to export: no resource selected')));
+            }
+
+            if (bulkApi) {
+                if (_.isFunction(bulkApi.getSelectionSummary)) {
+                    data.selection = encodeURIComponent(JSON.stringify(bulkApi.getSelectionSummary()));
+                }
+                if (_.isFunction(bulkApi.showActionContent)) {
+                    bulkApi.showActionContent();
+                }
+            }
+
+            section.current().loadContentBlock(this.url, data);
         });
 
         /**
@@ -657,6 +701,13 @@ define([
 
             //backward compatible for jstree
             const tree = actionContext.tree;
+            const bulkApi = tree ? $(tree).data('jstreeBulkSelection') : null;
+
+            // When bulk selection is active, keep class hierarchy intact by
+            // replacing the flat instance context with classes + top-level instances.
+            if (bulkApi && _.isFunction(bulkApi.getMoveActionContext) && bulkApi.getBulkSelection().length) {
+                actionContext = bulkApi.getMoveActionContext();
+            }
 
             //get the resource provider configured with the action URL
             const resourceProvider = resourceProviderFactory({
@@ -667,6 +718,22 @@ define([
 
             if (!_.isArray(actionContext)) {
                 actionContext = [actionContext];
+            }
+
+            // When bulk selection is active, the content block is hidden behind the
+            // "Your selection" summary. Bring it to the front and offer a way back.
+            if (bulkApi && _.isFunction(bulkApi.showActionContent) && bulkApi.getBulkSelection().length) {
+                bulkApi.showActionContent();
+
+                $('<a href="#" class="bulk-selection-back-link"></a>')
+                    .text(__('Back to your selection'))
+                    .on('click', function (e) {
+                        e.preventDefault();
+                        if (_.isFunction(bulkApi.hideActionContent)) {
+                            bulkApi.hideActionContent();
+                        }
+                    })
+                    .prependTo($container);
             }
 
             return new Promise((resolve, reject) => {
@@ -758,6 +825,9 @@ define([
                                     //backward compatible for jstree
                                     if (tree) {
                                         $(tree).trigger('refresh.taotree', [destinationClassUri]);
+                                    }
+                                    if (bulkApi && _.isFunction(bulkApi.clearSelection)) {
+                                        bulkApi.clearSelection();
                                     }
                                     return resolve(destinationClassUri);
                                 })

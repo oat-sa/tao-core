@@ -142,12 +142,140 @@ class tao_actions_form_Export extends tao_helpers_form_FormContainer
         $idElt = tao_helpers_form_FormFactory::getElement('id', 'Hidden');
         $this->form->addElement($idElt);
 
+        $isBulkMode = isset($this->data['export_mode']) && $this->data['export_mode'] === 'bulk';
+
+        if ($isBulkMode) {
+            $this->addBulkInstancesElement();
+        }
+
         foreach ($this->subForm->getElements() as $element) {
+            if ($isBulkMode && $element->getName() === 'instances') {
+                //in bulk mode the selection is read-only and carried by the hidden element
+                continue;
+            }
             $this->form->addElement($element);
         }
         foreach ($this->subForm->getGroups() as $group) {
-            $this->form->createGroup($group['title'], $group['title'], $group['elements'], $group['options']);
+            $elements = $group['elements'];
+            if ($isBulkMode) {
+                $elements = array_values(array_diff($elements, ['instances']));
+            }
+            $this->form->createGroup($group['title'], $group['title'], $elements, $group['options']);
         }
+
+        if ($isBulkMode) {
+            $this->addSelectionSummaryElement();
+        }
+    }
+
+    /**
+     * Adds the hidden element carrying the bulk selection, using the same
+     * convention as the export form submit: a JSON array of encoded URIs.
+     */
+    private function addBulkInstancesElement(): void
+    {
+        $uris = [];
+        foreach ($this->data['items'] as $resource) {
+            if ($resource instanceof core_kernel_classes_Resource) {
+                $uris[] = tao_helpers_Uri::encode($resource->getUri());
+            }
+        }
+
+        $instancesElt = tao_helpers_form_FormFactory::getElement('instances', 'Hidden');
+        $instancesElt->setValue(rawurlencode(json_encode($uris)));
+        $this->form->addElement($instancesElt);
+
+        //keep the display data across format changes, the form re-submits on radio change
+        if (isset($this->data['export_selection']) && is_array($this->data['export_selection'])) {
+            $selectionElt = tao_helpers_form_FormFactory::getElement('selection', 'Hidden');
+            $selectionElt->setValue(rawurlencode(json_encode($this->data['export_selection'])));
+            $this->form->addElement($selectionElt);
+        }
+    }
+
+    /**
+     * Adds a read-only selection summary (classes + individual resources)
+     * so the exported content is visible without a checkbox list.
+     */
+    private function addSelectionSummaryElement(): void
+    {
+        $summaryElt = tao_helpers_form_FormFactory::getElement('exportSelectionSummary', 'Free');
+        $summaryElt->setValue($this->buildSelectionSummaryHtml());
+        $this->form->addElement($summaryElt);
+        //an empty title would fall back to the group name, keep it invisible instead
+        $this->form->createGroup('exportSelection', ' ', ['exportSelectionSummary']);
+    }
+
+    /**
+     * @return string HTML reuse of the resource-selection-summary markup, decorated with the export class
+     */
+    private function buildSelectionSummaryHtml(): string
+    {
+        $selection = isset($this->data['export_selection']) && is_array($this->data['export_selection'])
+            ? $this->data['export_selection']
+            : [];
+        $classes = $selection['classes'] ?? [];
+        $individuals = $selection['instances'] ?? [];
+        $total = isset($selection['total']) ? (int)$selection['total'] : count($classes) + count($individuals);
+
+        $html = '<div class="resource-selection-summary export export-selection-summary">';
+        $html .= '<header class="selection-summary-overview"><p>' . __('%d resources', $total) . '</p></header>';
+
+        if (count($classes) > 0) {
+            $html .= '<div class="list-container selection-summary-classes">';
+            $html .= '<div class="container-title"><h6>' . __('Classes (%d)', count($classes)) . '</h6></div>';
+            $html .= '<div class="container-content"><div class="resource-list"><ul class="selection-summary-list">';
+            foreach ($classes as $class) {
+                $html .= $this->buildSelectionSummaryRow(
+                    'folder',
+                    (string)($class['label'] ?? ''),
+                    (string)($class['classLabel'] ?? '')
+                );
+            }
+            $html .= '</ul></div></div></div>';
+        }
+
+        if (count($individuals) > 0) {
+            $html .= '<div class="list-container selection-summary-individual">';
+            $html .= '<div class="container-title"><h6>'
+                . __('Individual resources (%d)', count($individuals)) . '</h6></div>';
+            $html .= '<div class="container-content"><div class="resource-list"><ul class="selection-summary-list">';
+            foreach ($individuals as $individual) {
+                $html .= $this->buildSelectionSummaryRow(
+                    'item',
+                    (string)($individual['label'] ?? ''),
+                    (string)($individual['classLabel'] ?? '')
+                );
+            }
+            $html .= '</ul></div></div></div>';
+        }
+
+        $html .= '</div>';
+
+        return $html;
+    }
+
+    /**
+     * @param string $icon
+     * @param string $label
+     * @param string $classLabel
+     * @return string
+     */
+    private function buildSelectionSummaryRow(string $icon, string $label, string $classLabel = ''): string
+    {
+        $escapedLabel = htmlspecialchars($label, ENT_QUOTES);
+
+        $row = '<li><a href="#" title="' . $escapedLabel . '">';
+        $row .= '<span class="icon-' . $icon . '"></span>';
+        $row .= '<span class="selection-summary-item-text">';
+        $row .= '<span class="selection-summary-item-label">' . $escapedLabel . '</span>';
+        if ($classLabel !== '') {
+            $row .= '<span class="selection-summary-item-class">'
+                . htmlspecialchars($classLabel, ENT_QUOTES) . '</span>';
+        }
+        $row .= '</span></a></li>';
+
+        return $row;
     }
 
     private function getFormats()
