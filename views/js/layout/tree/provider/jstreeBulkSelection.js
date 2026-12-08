@@ -120,6 +120,12 @@ define([
             if (nodeContext) {
                 lastNodeContext = nodeContext;
                 lastNodeContextStale = false;
+                // A row selection publishes this tree's context through
+                // change.taotree: it takes over the action bar the same way a
+                // checkbox change does.
+                if (actionManagerRef) {
+                    actionManagerRef._bulkSelectionOwner = $container[0];
+                }
             }
             var selection = getBulkSelection();
             var actionContext;
@@ -243,20 +249,39 @@ define([
             }
             $container.trigger('bulkselectionchange', [getBulkSelection()]);
             if (actionManagerRef) {
-                var actionContext = getActionContext();
                 var owner = actionManagerRef._bulkSelectionOwner;
+                var ownsActionBar = !owner || owner === $container[0];
 
-                if (!userDriven && owner && owner !== $container[0]) {
-                    // Another tree owns the action bar: a background change here
-                    // (reconciliation, delete completion) must not republish this
-                    // tree's context over the active one. The catalog, summary
-                    // and panel still reconcile below.
-                } else {
+                if (userDriven) {
                     actionManagerRef._bulkSelectionOwner = $container[0];
-                    actionManagerRef.updateContext(actionContext);
-                    restrictTreeActions(actionContext);
                 }
+
+                // A background change in a tree that does not own the action bar
+                // reconciles its catalog but must not republish its context over
+                // the active one, touch the shared summary or content actions,
+                // or hide the summary the owning tree relies on.
+                if (!userDriven && !ownsActionBar) {
+                    return;
+                }
+
+                // The summary must be in place before the context is published:
+                // the contextchange listener runs synchronously and relies on
+                // the visible summary to keep the mounted form.
+                if (!summary) {
+                    initSummary();
+                }
+                if (summary) {
+                    updateSummary();
+                }
+                syncRightPanel();
+
+                var actionContext = getActionContext();
+                actionManagerRef.updateContext(actionContext);
+                restrictTreeActions(actionContext);
+                syncContentActions();
+                return;
             }
+
             if (!summary) {
                 initSummary();
             }
@@ -264,7 +289,6 @@ define([
                 updateSummary();
             }
             syncRightPanel();
-            syncContentActions();
         }
 
         function getNodeLabel($li) {
@@ -381,7 +405,13 @@ define([
                         // resource ids are kept.
                         var cachedCount = _.isArray(classMembers[classUri]) ? classMembers[classUri].length : null;
                         var declaredCount = $class.attr('data-count');
-                        if (cachedCount !== null && declaredCount !== undefined &&
+                        // The server count covers only direct instances: when the
+                        // traversal cached a recursive membership (known subclasses),
+                        // the two counts legitimately differ and must not be compared.
+                        var hasKnownSubclasses = _.some(classParents, function (parentUri) {
+                            return parentUri === classUri;
+                        });
+                        if (cachedCount !== null && !hasKnownSubclasses && declaredCount !== undefined &&
                             !_.isNaN(Number(declaredCount)) && Number(declaredCount) !== cachedCount) {
                             delete classMembers[classUri];
                         }
@@ -579,6 +609,9 @@ define([
                     }
                     var child = childClasses[index];
                     parents[child.uri] = currentUri;
+                    if (load) {
+                        load.queued[child.uri] = true;
+                    }
                     loadClass(child.uri, child.label, path)
                         .done(function (childMembers) {
                             members = members.concat(childMembers);
@@ -700,6 +733,11 @@ define([
                         } else {
                             loadChildren(0);
                         }
+                        if (load) {
+                            // Track the resources staged so far: a concurrent removal
+                            // of one of them must invalidate this traversal.
+                            load.stagedUris = _.keys(resources);
+                        }
                     }).fail(function () { result.reject(); });
                 }
 
@@ -723,7 +761,7 @@ define([
             var classLabel = $.trim($class.children('a').first().attr('title') || $class.children('a').first().text());
             var version = selectionVersion;
 
-            var load = {aborted: false, jqXHR: null};
+            var load = {aborted: false, jqXHR: null, classUri: classUri, stagedUris: {}, queued: {}};
 
             if (!classUri || loading) {
                 syncDom();
@@ -934,6 +972,7 @@ define([
             var changed = false;
             var removed = false;
             var removedContext = false;
+            var affectsActiveLoad = false;
             _.forEach(_.castArray(nodes), function (node) {
                 var itemUri = _.isString(node) ? node : node && (node.uri || node.id);
                 if (!itemUri) {
@@ -944,6 +983,16 @@ define([
                 // this resource must be invalidated as well.
                 removed = true;
                 itemUri = getCatalogKey(itemUri);
+                var load = activeLoad;
+                if (load && (itemUri === load.classUri ||
+                    (load.stagedUris && load.stagedUris[itemUri]) ||
+                    (load.queued && load.queued[itemUri]) ||
+                    isInClass(itemUri, load.classUri) ||
+                    isInClass(load.classUri, itemUri))) {
+                    // The deletion touches the resource, the loading class or its
+                    // subtree: the staged results can no longer be trusted.
+                    affectsActiveLoad = true;
+                }
                 var removedUris = (classMembers[itemUri] || [itemUri]).slice();
                 _.forEach(removedUris, function (removedUri) {
                     if (removedUri && catalog[removedUri]) {
@@ -969,10 +1018,13 @@ define([
                 lastNodeContextStale = true;
             }
             if (removed) {
-                // Invalidate any pending load even when the selection itself did
-                // not change: staged results for deleted resources must not be
-                // committed. Failed and canceled deletions never reach this path.
-                selectionVersion++;
+                // Invalidate any pending load only when the deletion can affect
+                // it (a staged/selected resource, the loading class or its
+                // subtree): an unrelated deletion reported by the shared action
+                // manager must not discard this tree's successful response.
+                if (changed || affectsActiveLoad) {
+                    selectionVersion++;
+                }
             }
             if (changed) {
                 syncDom();
