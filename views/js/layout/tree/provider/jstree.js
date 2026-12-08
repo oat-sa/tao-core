@@ -97,7 +97,17 @@ define([
                 offset          : 0,
                 limit           : pageRange
             });
-            bulkSelection = jstreeBulkSelectionFactory($container, options, serverParams, getTreeData);
+            bulkSelection = $container.data('jstreeBulkSelectionProvider');
+            if (bulkSelection && bulkSelection.enabled && _.isFunction(bulkSelection.reset)) {
+                // A re-activated tree section re-runs init on the same container
+                // while the existing jsTree instance is kept. Reuse the same
+                // helper so the retained onselect callback and the checkbox
+                // handling share one selection state, and clear its stale state.
+                bulkSelection.reset(options, serverParams, getTreeData, applyStagedPermissions);
+            } else {
+                bulkSelection = jstreeBulkSelectionFactory($container, options, serverParams, getTreeData, applyStagedPermissions);
+                $container.data('jstreeBulkSelectionProvider', bulkSelection);
+            }
 
             //list of events callbacks to be bound to the tree
             var events = {
@@ -900,12 +910,26 @@ define([
             }
 
             /**
+             * Apply permission data that was staged by getTreeData, e.g. by a
+             * bulk-selection class load, once the consumer accepted the result.
+             * @param {Object|Array} permissionData - permissions payload
+             */
+            function applyStagedPermissions(permissionData){
+                if (permissionData) {
+                    permissionsManager.addPermissions(permissionData);
+                }
+            }
+
+            /**
              * Parse a response from a request to get the tree data
              * and extract the permissions if given
              * @param {Object} response - from a request
+             * @param {Boolean} [deferPermissions] - stage the permission data on
+             *   the returned tree instead of writing it to the shared store, so a
+             *   superseded load cannot overwrite newer rights
              * @returns {Object} the tree data
              */
-            function getTreeData(response){
+            function getTreeData(response, deferPermissions){
                 var treeData = response.tree || response;
                 var currentRights;
 
@@ -922,7 +946,11 @@ define([
 
                     }
                     if(response.permissions.data){
-                        permissionsManager.addPermissions(response.permissions.data);
+                        if (deferPermissions) {
+                            treeData.permissions = response.permissions.data;
+                        } else {
+                            permissionsManager.addPermissions(response.permissions.data);
+                        }
                     }
                 }
                 return treeData;
