@@ -626,10 +626,13 @@ define([
                 return new Promise( function (resolve) {
 
                     //bind events from the definition below
+                    //use a dedicated sub-namespace so the cleanup below only
+                    //removes the provider's own handlers and keeps listeners
+                    //registered by bulkSelection.attach (removenode.taotree.jstreeBulk)
                     _.forEach(events, function(callback, name){
                         $container
-                            .off(name + '.taotree')
-                            .on(name + '.taotree', function(){
+                            .off(name + '.taotree.provider')
+                            .on(name + '.taotree.provider', function(){
                                 callback.apply(this, Array.prototype.slice.call(arguments, 1));
                             });
                     });
