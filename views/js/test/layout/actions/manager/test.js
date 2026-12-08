@@ -239,4 +239,52 @@ define(['jquery', 'layout/actions', 'layout/actions/binder'], function($, action
                 ready();
             });
     });
+
+    QUnit.test('exec fires the completion event with the dispatch context', function (assert) {
+        var ready = assert.async();
+        var pending = [];
+        var received = [];
+
+        $('#qunit-fixture').append(
+            '<ul class="action-bar">' +
+                '<li class="action" id="foo-deferred" title="Deferred" data-context="resource" data-action="deferredFoo" data-multiple="false" data-rights="{}">' +
+                    '<a href="https://foo.org/taoFoo/Foo/deferred">Deferred</a>' +
+                '</li>' +
+            '</ul>'
+        );
+
+        binder.register('deferredFoo', function () {
+            return new Promise(function (resolve) {
+                pending.push(resolve);
+            });
+        });
+
+        actionsManager.init($('#qunit-fixture'));
+        actionsManager.on('foo-deferred', function (actionContext) {
+            received.push(actionContext);
+        });
+
+        // Dispatch with context A, then switch the current context to B
+        // before the action resolves: the completion must still report A.
+        actionsManager.updateContext({ uri: 'a-uri', type: 'instance' });
+        actionsManager.exec('foo-deferred', { uri: 'a-uri', type: 'instance' });
+        actionsManager.updateContext({ uri: 'b-uri', type: 'instance' });
+        pending[0]();
+
+        setTimeout(function () {
+            assert.equal(received.length, 1, 'the completion event fired once');
+            assert.equal(received[0].uri, 'a-uri', 'the completion reports the dispatch context, not the current one');
+
+            // Control: without a context switch, the completion reports the
+            // dispatched context as well.
+            actionsManager.exec('foo-deferred', { uri: 'b-uri', type: 'instance' });
+            pending[1]();
+
+            setTimeout(function () {
+                assert.equal(received.length, 2, 'the control completion fired');
+                assert.equal(received[1].uri, 'b-uri', 'the no-switch completion reports the dispatched context');
+                ready();
+            }, 20);
+        }, 20);
+    });
 });

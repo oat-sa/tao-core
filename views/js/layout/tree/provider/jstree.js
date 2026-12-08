@@ -46,12 +46,36 @@ define([
         more: 'more'
     };
 
+    /**
+     * Bind the provider's own tree events in a dedicated sub-namespace, so a
+     * re-initialization can remove exactly these handlers and keep listeners
+     * registered by other modules (e.g. bulkSelection.attach with
+     * removenode.taotree.jstreeBulk).
+     * @param {jQueryElement} $container - the tree container
+     * @param {Object} events - event name -> handler map
+     */
+    function bindProviderEvents($container, events) {
+        _.forEach(events, function (callback, name) {
+            $container
+                .off(name + '.taotree.provider')
+                .on(name + '.taotree.provider', function () {
+                    callback.apply(this, Array.prototype.slice.call(arguments, 1));
+                });
+        });
+    }
+
     return {
 
         /**
          * Tree provider name
          */
         name : 'jstree',
+
+        /**
+         * Rebind the provider's own events, cleaning previous provider
+         * bindings only (exposed for testing).
+         */
+        bindProviderEvents : bindProviderEvents,
 
         /**
          * The tree factory helps you to instantiate a new tree from the TAO ontology
@@ -625,17 +649,10 @@ define([
             var setUpTree  = function setUpTree(){
                 return new Promise( function (resolve) {
 
-                    //bind events from the definition below
-                    //use a dedicated sub-namespace so the cleanup below only
-                    //removes the provider's own handlers and keeps listeners
-                    //registered by bulkSelection.attach (removenode.taotree.jstreeBulk)
-                    _.forEach(events, function(callback, name){
-                        $container
-                            .off(name + '.taotree.provider')
-                            .on(name + '.taotree.provider', function(){
-                                callback.apply(this, Array.prototype.slice.call(arguments, 1));
-                            });
-                    });
+                    //bind events from the definition below in a dedicated
+                    //sub-namespace so the cleanup only removes the provider's own
+                    //handlers and keeps listeners registered by bulkSelection.attach
+                    bindProviderEvents($container, events);
 
                     //forward some events
                     actionManager.on('refresh', function(node){

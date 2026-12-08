@@ -1,7 +1,7 @@
 /**
  * Copyright (c) 2026 Open Assessment Technologies SA;
  */
-define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, createBulkSelection) {
+define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provider/jstree'], function ($, createBulkSelection, jstreeProvider) {
     'use strict';
 
     // Restores a stubbed $.ajax when a test finishes, even when the test failed
@@ -397,13 +397,16 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             $parent.prop('checked', true).trigger('change');
             assert.equal(requests[0].options.data.classUri, 'parent', 'loads the selected class');
             assert.ok($items.first().prop('disabled'), 'selection is locked while loading');
+            // The first page holds 30 direct instances plus the subclass: the
+            // endpoint pages only direct instances, so paging must continue
+            // even though the total node count is 31.
             requests[0].deferred.resolve({
                 tree: [{type: 'class', data: 'Child', attributes: {'data-uri': 'child'}}]
-                    .concat(instances.slice(0, 29)),
+                    .concat(instances),
                 permissions: {data: {one: ['READ']}}
             });
             assert.equal(requests[1].options.data.offset, 30, 'loads the next page');
-            requests[1].deferred.resolve([instances[29]]);
+            requests[1].deferred.resolve([]);
             assert.equal(appliedPermissions.length, 0, 'permissions are staged while pages are loading');
             assert.equal(requests[2].options.data.classUri, 'child', 'loads the subclass');
             requests[2].deferred.resolve([resource('two')]);
@@ -611,10 +614,13 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         assert.equal(contexts.length, 2, 'user selection in tree A takes the context over');
 
         // A delete completion in tree B reconciles its catalog in the
-        // background: it must not republish B's context over A's.
+        // background: it must not republish B's context over A's, nor hide
+        // the shared selection summary that A relies on.
         $treeB.data('jstreeBulkSelection').removeSelected('b-one');
         assert.equal(contexts.length, 2, 'a background change in tree B does not republish the context');
         assert.equal(contexts[1].tree, $treeA[0], 'the action bar context still belongs to tree A');
+        assert.ok($fixture.find('.bulk-selection-summary-host').not('.hidden').length,
+            'the background change keeps the shared summary of the owning tree visible');
 
         // A user-driven selection in tree B takes ownership back.
         $treeB.find('li.node-instance > input.bulk-select-checkbox').prop('checked', true).trigger('change');
@@ -1063,4 +1069,126 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
     });
     }
     ['manage_items', 'manage_tests', 'media_manager'].forEach(testSection);
+});
+
+QUnit.module('jstree provider event binding');
+
+QUnit.test('re-binding keeps the bulk removal listener and stacks no provider handlers', function (assert) {
+    var $tree = $('<ul class="tree"></ul>').appendTo('#qunit-fixture');
+    var calls = {provider: 0, bulk: 0};
+
+    function providerEvents() {
+        return {
+            removenode: function () {
+                calls.provider++;
+            }
+        };
+    }
+
+    jstreeProvider.bindProviderEvents($tree, providerEvents());
+    // A bulk-selection attach registers its own listener on the container.
+    $tree.on('removenode.taotree.jstreeBulk', function () {
+        calls.bulk++;
+    });
+
+    // A tree re-initialization rebinds the provider handlers on the same node.
+    jstreeProvider.bindProviderEvents($tree, providerEvents());
+
+    $tree.trigger('removenode.taotree', [{id: 'x'}]);
+
+    assert.equal(calls.provider, 1, 'the provider handler runs exactly once after re-binding');
+    assert.equal(calls.bulk, 1, 'the bulk removal listener survives the provider cleanup');
+});
+
+QUnit.test('load invalidation is scoped to deletions affecting the traversal', function (assert) {
+    var done = assert.async();
+    var $fixture = $('#qunit-fixture');
+    var originalAjax = $.ajax;
+    var requests = [];
+    var callbacks = {
+        onparse: function (html) { return $(html); },
+        onload: function () {}
+    };
+    var actions = {
+        on: function () {},
+        getBy: function () {},
+        updateState: function () {},
+        updateContext: function () {}
+    };
+    var page = [];
+    var index;
+
+    for (index = 0; index < 30; index++) {
+        page.push({type: 'instance', data: 'Item', attributes: {'data-uri': 'p-item-' + index}});
+    }
+    $.ajax = function (options) {
+        var deferred = $.Deferred();
+        requests.push({options: options, deferred: deferred});
+        return deferred.promise();
+    };
+    restoreAjax = function () {
+        $.ajax = originalAjax;
+    };
+
+    try {
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="other"><a>Other</a><ul>' +
+                    '<li class="node-instance" data-uri="unrelated"><a>Unrelated</a></li>' +
+                '</ul></li>' +
+                '<li class="node-class" data-uri="parent" data-count="31"><a>Parent</a></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree'}, {}, function (response) {
+            return response.tree || response;
+        })
+            .attach(callbacks, actions);
+        callbacks.onload();
+        bulk = $tree.data('jstreeBulkSelection');
+
+        // Phase 1: an unrelated deletion while a class load is in flight must
+        // not discard the load.
+        $tree.find('li[data-uri="parent"] > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+        assert.equal(requests[0].options.data.classUri, 'parent', 'loads the selected class');
+
+        bulk.removeSelected('unrelated');
+        requests[0].deferred.resolve([{type: 'instance', data: 'One', attributes: {'data-uri': 'p-one'}}]);
+
+        setTimeout(function () {
+            var selection = bulk.getBulkSelection();
+            assert.equal(selection.length, 1, 'the unrelated deletion did not discard the load');
+            assert.equal(selection[0].uri, 'p-one', 'the load committed its result');
+
+            // Phase 2: a deletion of a resource staged by an in-flight load
+            // must still invalidate that load.
+            $tree.find('li[data-uri="parent"] > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+            assert.equal(requests[1].options.data.classUri, 'parent', 'restarts the class load');
+            requests[1].deferred.resolve(page.concat([
+                {type: 'instance', data: 'Del', attributes: {'data-uri': 'p-del'}}
+            ]));
+            assert.equal(requests[2].options.data.offset, 30, 'pages the in-flight load');
+            bulk.removeSelected('p-del');
+            requests[2].deferred.resolve([{type: 'instance', data: 'Late', attributes: {'data-uri': 'p-late'}}]);
+
+            setTimeout(function () {
+                try {
+                    selection = bulk.getBulkSelection();
+                    assert.equal(selection.length, 1, 'the affected load was invalidated');
+                    assert.equal(selection[0].uri, 'p-one', 'the prior selection is preserved');
+                    assert.equal(selection.filter(function (item) { return item.uri === 'p-del'; }).length, 0,
+                        'the staged deleted resource is not committed');
+                    assert.equal(selection.filter(function (item) { return item.uri === 'p-late'; }).length, 0,
+                        'the discarded load does not commit further results');
+                } finally {
+                    restoreAjax();
+                    done();
+                }
+            }, 50);
+        }, 50);
+    } catch (error) {
+        restoreAjax();
+        throw error;
+    }
 });
