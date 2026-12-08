@@ -47,7 +47,11 @@ define([
         var lastNodeContextStale = false;
         var disabledContentActions = {};
         var multiSelectDisableThreshold = 2;
+        //persistent override: an export form is loaded in the content block
         var actionContentVisible = false;
+        //temporary override: a move/copy destination selector is loaded in the
+        //content block, cleared as soon as the tree reload settles
+        var tempContentVisible = false;
 
         function getClassMeta($instanceLi) {
             var $classLi = $instanceLi.parent().closest('li.node-class').first();
@@ -215,7 +219,7 @@ define([
                 return;
             }
 
-            if (count > 0 && !actionContentVisible) {
+            if (count > 0 && !actionContentVisible && !tempContentVisible) {
                 $host.removeClass('hidden');
                 $contentBlock.addClass('bulk-selection-content-hidden');
             } else {
@@ -267,7 +271,9 @@ define([
             }
             getSectionPanel().find('.tree-action-bar .action').each(function () {
                 var action = actionManagerRef.getBy(this.id);
-                if (action && action.id !== 'item-export' && !_.includes(allowedBindings, action.binding)) {
+                //export actions keep their legacy load binding on purpose:
+                //preserve every *export* action instead of only item-export
+                if (action && !/(^|-)export(-|$)/i.test(action.id) && !_.includes(allowedBindings, action.binding)) {
                     return action.state.hidden = true;
                 }
             });
@@ -572,7 +578,7 @@ define([
                 return;
             }
 
-            actionContentVisible = false;
+            clearContentReveal();
             label = $.trim($li.children('a').first().attr('title') || $li.children('a').first().text());
             classMeta = getClassMeta($li);
 
@@ -801,7 +807,7 @@ define([
             }
 
             activeLoad = load;
-            actionContentVisible = false;
+            clearContentReveal();
             loading = true;
             syncDom();
             loadClassSelection(classUri, classLabel, load).done(function (result) {
@@ -848,7 +854,7 @@ define([
 
         function clearSelection() {
             selectionVersion++;
-            actionContentVisible = false;
+            clearContentReveal();
             catalog = {};
             if (activeLoad) {
                 // Release the selection lock immediately and stop scheduling
@@ -865,7 +871,7 @@ define([
         }
 
         function unselect(itemUri) {
-            actionContentVisible = false;
+            clearContentReveal();
             delete catalog[itemUri];
             syncDom();
             emitChange(true);
@@ -1021,7 +1027,7 @@ define([
             var removed = false;
             var removedContext = false;
             var affectsActiveLoad = false;
-            actionContentVisible = false;
+            clearContentReveal();
             _.forEach(_.castArray(nodes), function (node) {
                 var itemUri = _.isString(node) ? node : node && (node.uri || node.id);
                 if (!itemUri) {
@@ -1145,7 +1151,10 @@ define([
                 initSummary();
                 syncContentActions();
                 // Restore the selection summary once the tree reload settles,
-                // e.g. after a Move To / Copy To action yields the panel.
+                // e.g. after a Move To / Copy To action yields the panel: the
+                // temporary destination-selector reveal no longer applies. The
+                // persistent export-form override is left untouched.
+                tempContentVisible = false;
                 syncRightPanel();
             };
 
@@ -1185,7 +1194,7 @@ define([
                         actionManagerRef.getBy(this.id);
 
                     if (action && _.includes(['moveTo', 'copyTo', 'copyClassTo'], action.binding)) {
-                        showActionContent();
+                        revealActionContent();
                     }
                 });
 
@@ -1211,6 +1220,27 @@ define([
             actionContentVisible = true;
             getSummaryHost().addClass('hidden');
             getContentBlock().removeClass('bulk-selection-content-hidden');
+        }
+
+        /**
+         * Temporarily reveals the content block for a move/copy destination
+         * selector. Unlike the persistent export-form override, this is
+         * cleared by treeCallbacks.onload()/syncRightPanel() once the tree
+         * reload settles, restoring the selection summary.
+         */
+        function revealActionContent() {
+            tempContentVisible = true;
+            getSummaryHost().addClass('hidden');
+            getContentBlock().removeClass('bulk-selection-content-hidden');
+        }
+
+        /**
+         * Drops both overrides: the next syncRightPanel() call decides what
+         * the right panel shows.
+         */
+        function clearContentReveal() {
+            actionContentVisible = false;
+            tempContentVisible = false;
         }
 
         return {

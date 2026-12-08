@@ -214,8 +214,14 @@ class tao_actions_form_Export extends tao_helpers_form_FormContainer
         $selection = isset($this->data['export_selection']) && is_array($this->data['export_selection'])
             ? $this->data['export_selection']
             : [];
-        $classes = $selection['classes'] ?? [];
-        $individuals = $selection['instances'] ?? [];
+        //the selection comes from client-side JSON, only accept list-shaped
+        //values with array entries, anything else falls back to empty lists
+        $classes = isset($selection['classes']) && is_array($selection['classes'])
+            ? array_values(array_filter($selection['classes'], 'is_array'))
+            : [];
+        $individuals = isset($selection['instances']) && is_array($selection['instances'])
+            ? array_values(array_filter($selection['instances'], 'is_array'))
+            : [];
         $total = isset($selection['total']) ? (int)$selection['total'] : count($classes) + count($individuals);
 
         $html = '<div class="resource-selection-summary export export-selection-summary">';

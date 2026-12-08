@@ -61,10 +61,15 @@ class tao_actions_Export extends tao_actions_CommonModule
             $formData['instance'] = $this->getResource(tao_helpers_Uri::decode($this->getRequestParameter('uri')));
         }
 
+        $bulkInstances = [];
         if ($this->hasRequestParameter('instances') && trim((string)$this->getRequestParameter('instances')) !== '') {
-            $formData['items'] = $this->getBulkInstances();
+            $bulkInstances = $this->getBulkInstances();
+        }
+
+        if (!empty($bulkInstances)) {
+            $formData['items'] = $bulkInstances;
             $formData['export_mode'] = 'bulk';
-            $formData['instance'] = $formData['instance'] ?? $formData['items'][0];
+            $formData['instance'] = $formData['instance'] ?? $bulkInstances[0];
 
             if ($this->hasRequestParameter('selection')) {
                 $selection = json_decode(urldecode((string)$this->getRequestParameter('selection')), true);
@@ -214,6 +219,11 @@ class tao_actions_Export extends tao_actions_CommonModule
      * request parameter (JSON array of encoded URIs, same convention as the
      * export form submit).
      *
+     * An empty decoded array yields an empty result instead of an error: the
+     * legacy export form submits `instances=%5B%5D` when it has neither the
+     * bulk hidden input nor `instances_*` checkboxes, and such a submission
+     * must keep going through the legacy filename/resource export path.
+     *
      * @return core_kernel_classes_Resource[]
      * @throws common_exception_MissingParameter
      */
@@ -235,7 +245,7 @@ class tao_actions_Export extends tao_actions_CommonModule
         }
 
         if (empty($uris)) {
-            throw new common_exception_MissingParameter('instances');
+            return [];
         }
 
         $this->getSecureResourceService()->validatePermissions($uris, ['READ']);
