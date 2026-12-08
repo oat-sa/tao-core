@@ -77,9 +77,14 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                 Math.abs((rowRect.top + rowRect.height / 2) - (checkboxRect.top + checkboxRect.height / 2)) <= 1,
                 uri + ': checkbox and row have the same vertical center'
             );
+            // The row bounds are the list item: the anchor is only the label
+            // part, and the checkbox must not overflow the row on either side.
+            var liRect = $li[0].getBoundingClientRect();
             assert.ok(
-                checkboxRect.left > rowRect.left + rowRect.width / 2 && rowRect.right - checkboxRect.right <= 8,
-                uri + ': checkbox is at the right edge of the row'
+                checkboxRect.left > rowRect.left + rowRect.width / 2 &&
+                checkboxRect.right <= liRect.right + 0.5 &&
+                rowRect.right - checkboxRect.right <= 8,
+                uri + ': checkbox is at the right edge of the row without overflowing it'
             );
             assert.ok(Math.abs(checkboxRect.right - rightEdge) <= 0.5, uri + ': checkbox shares the tree column');
         });
@@ -331,10 +336,16 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             on: function () {},
             getBy: function () {},
             updateState: function () {},
-            updateContext: function () {}
+            updateContext: function (actionContext) {
+                publishedContexts.push(actionContext);
+                eventsOrder.push('publish');
+            }
         };
         var instances = [];
         var parsedResponses = [];
+        var appliedPermissions = [];
+        var publishedContexts = [];
+        var eventsOrder = [];
         var index;
 
         function resource(id) {
@@ -373,6 +384,9 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree', rootClassUri: 'root'}, {}, function (response) {
                 parsedResponses.push(response);
                 return response.tree || response;
+            }, function (permissionData) {
+                appliedPermissions.push(permissionData);
+                eventsOrder.push('apply');
             })
                 .attach(callbacks, actions);
             callbacks.onload();
@@ -390,6 +404,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             });
             assert.equal(requests[1].options.data.offset, 30, 'loads the next page');
             requests[1].deferred.resolve([instances[29]]);
+            assert.equal(appliedPermissions.length, 0, 'permissions are staged while pages are loading');
             assert.equal(requests[2].options.data.classUri, 'child', 'loads the subclass');
             requests[2].deferred.resolve([resource('two')]);
 
@@ -398,6 +413,11 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
                     var selection = $tree.data('jstreeBulkSelection').getBulkSelection();
                     assert.equal(parsedResponses.length, 3, 'every page uses the existing tree response parser');
                     assert.deepEqual(parsedResponses[0].permissions.data.one, ['READ'], 'ACL data reaches the parser');
+                    assert.deepEqual(appliedPermissions, [{data: {one: ['READ']}}],
+                        'the staged payload commits once the traversal succeeds');
+                    assert.ok(eventsOrder.indexOf('apply') !== -1 &&
+                        eventsOrder.indexOf('apply') < eventsOrder.indexOf('publish'),
+                        'permissions are applied before the action context is published');
                     assert.equal(selection.length, 31, 'selects all loaded and unloaded resources');
                     assert.equal(selection.filter(function (item) { return item.uri === 'two'; })[0].classLabel, 'Child');
                     assert.equal(selection.filter(function (item) { return item.uri === 'two'; })[0].signature, 'sig-two');
@@ -422,6 +442,183 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             $.ajax = originalAjax;
             throw error;
         }
+    });
+
+    QUnit.test('paging continues when a page holds 30 instances and a subclass', function (assert) {
+        var done = assert.async();
+        var $fixture = $('#qunit-fixture');
+        var originalAjax = $.ajax;
+        var requests = [];
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        var page = [];
+        var index;
+
+        // The endpoint pages only direct instances: a subclass node is returned
+        // in full on every page, so a page can hold pageSize instances plus a
+        // subclass node and must not stop the pagination.
+        for (index = 0; index < 30; index++) {
+            page.push({type: 'instance', data: 'Item', attributes: {'data-uri': 'item-' + index}});
+        }
+        $.ajax = function (options) {
+            var deferred = $.Deferred();
+            requests.push({options: options, deferred: deferred});
+            return deferred.promise();
+        };
+        restoreAjax = function () {
+            $.ajax = originalAjax;
+        };
+
+        try {
+            $fixture.html(
+                '<div class="section-container"><div id="panel-manage_items">' +
+                    '<div class="content-container"><div class="content-block"></div></div>' +
+                    '<ul class="tree"><li class="node-class" data-uri="parent" data-count="31"><a>Parent</a></li></ul>' +
+                '</div></div>'
+            );
+            var $tree = $fixture.find('.tree');
+            createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree'}, {}, function (response) {
+                return response.tree || response;
+            })
+                .attach(callbacks, actions);
+            callbacks.onload();
+
+            $tree.find('li.node-class > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+            assert.equal(requests[0].options.data.classUri, 'parent', 'loads the selected class');
+
+            requests[0].deferred.resolve(page.concat([
+                {type: 'class', data: 'Child', attributes: {'data-uri': 'child'}}
+            ]));
+            assert.equal(requests[1].options.data.offset, 30, 'paging continues past a mixed page');
+            requests[1].deferred.resolve([
+                {type: 'class', data: 'Child', attributes: {'data-uri': 'child'}},
+                {type: 'instance', data: 'Item', attributes: {'data-uri': 'item-30', 'data-signature': 'sig-30'}}
+            ]);
+            assert.equal(requests[2].options.data.classUri, 'child', 'loads the subclass');
+            requests[2].deferred.resolve([]);
+
+            setTimeout(function () {
+                try {
+                    var selection = $tree.data('jstreeBulkSelection').getBulkSelection();
+                    assert.equal(selection.length, 31, 'every direct instance is selected');
+                    assert.ok(selection.some(function (item) { return item.uri === 'item-30'; }),
+                        'the instance beyond the first page is included');
+                    assert.equal(selection.filter(function (item) { return item.uri === 'child'; }).length, 0,
+                        'the subclass is not selected as a resource');
+                    assert.notOk($tree.find('li.node-class > input.bulk-select-checkbox').prop('disabled'),
+                        'checkboxes are re-enabled after the load');
+                } finally {
+                    restoreAjax();
+                    done();
+                }
+            }, 50);
+        } catch (error) {
+            restoreAjax();
+            throw error;
+        }
+    });
+
+    QUnit.test('a cached membership contradicting the declared count is invalidated', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                    '<li class="node-instance" data-uri="one"><a>One</a></li>' +
+                    '<li class="node-instance" data-uri="two"><a>Two</a></li>' +
+                '</ul></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+
+        $tree.find('li.node-instance > input.bulk-select-checkbox').each(function () {
+            $(this).prop('checked', true).trigger('change');
+        });
+        assert.ok($tree.find('li.node-class > input.bulk-select-checkbox').prop('checked'),
+            'a complete DOM marks the class as fully selected');
+
+        // A resource was added beyond the loaded page: the reload shows a
+        // partial DOM whose declared count contradicts the cached membership.
+        // The cached membership must be dropped, while the selected resources
+        // stay selected.
+        $tree.find('li.node-class[data-uri="parent"]').attr('data-count', '3');
+        callbacks.onload();
+
+        var $classCheckbox = $tree.find('li.node-class > input.bulk-select-checkbox');
+        assert.notOk($classCheckbox.prop('checked'), 'the class is no longer reported as fully selected');
+        assert.ok($classCheckbox.prop('indeterminate'), 'the class keeps its partial selection state');
+        assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 2, 'the selected resources are kept');
+    });
+
+    QUnit.test('background changes do not republish context over another tree', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var contexts = [];
+        var manager = {
+            on: function () {},
+            getBy: function () { return null; },
+            updateState: function () {},
+            updateContext: function (actionContext) {
+                contexts.push(actionContext);
+            }
+        };
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree tree-a"><li class="node-class" data-uri="class-a"><a>Class A</a><ul>' +
+                    '<li class="node-instance" data-uri="a-one"><a>One</a></li>' +
+                '</ul></li></ul>' +
+                '<ul class="tree tree-b"><li class="node-class" data-uri="class-b"><a>Class B</a><ul>' +
+                    '<li class="node-instance" data-uri="b-one"><a>One</a></li>' +
+                '</ul></li></ul>' +
+            '</div></div>'
+        );
+        var $treeA = $fixture.find('.tree-a');
+        var $treeB = $fixture.find('.tree-b');
+        createBulkSelection($treeA, {sectionId: 'manage_items'}).attach(callbacks, manager);
+        createBulkSelection($treeB, {sectionId: 'manage_items'}).attach(callbacks, manager);
+        callbacks.onload();
+
+        // User-driven selections publish the context and hand over ownership.
+        $treeB.find('li.node-instance > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+        assert.equal(contexts.length, 1, 'user selection in tree B publishes the context');
+        $treeA.find('li.node-instance > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+        assert.equal(contexts.length, 2, 'user selection in tree A takes the context over');
+
+        // A delete completion in tree B reconciles its catalog in the
+        // background: it must not republish B's context over A's.
+        $treeB.data('jstreeBulkSelection').removeSelected('b-one');
+        assert.equal(contexts.length, 2, 'a background change in tree B does not republish the context');
+        assert.equal(contexts[1].tree, $treeA[0], 'the action bar context still belongs to tree A');
+
+        // A user-driven selection in tree B takes ownership back.
+        $treeB.find('li.node-instance > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+        assert.equal(contexts.length, 3, 'user selection in tree B republishes the context');
     });
 
     QUnit.test('manually selecting every loaded resource checks its class', function (assert) {
@@ -706,10 +903,15 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
 
             $class.prop('checked', true).trigger('change');
             $tree.data('jstreeBulkSelection').clearSelection();
-            requests[2].resolve([]);
+            // Resolve the stale request with a selectable instance: the canceled
+            // traversal must not commit it into the selection.
+            requests[2].resolve([{type: 'instance', data: 'Late', attributes: {'data-uri': 'late'}}]);
             setTimeout(function () {
                 try {
-                    assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 0, 'clear cancels the pending result');
+                    var selection = $tree.data('jstreeBulkSelection').getBulkSelection();
+                    assert.equal(selection.length, 0, 'clear cancels the pending result');
+                    assert.equal(selection.filter(function (item) { return item.uri === 'late'; }).length, 0,
+                        'the canceled traversal never commits the resolved instance');
                     assert.notOk($class.prop('checked'), 'class remains unchecked');
                 } finally {
                     done();

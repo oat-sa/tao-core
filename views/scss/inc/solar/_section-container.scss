@@ -169,8 +169,10 @@ body.solar-design {
             }
         }
 
-        .content-block,
-        .bulk-selection-summary-host {
+        // Bulk selection summary styling is self-contained (runtime CSS):
+        // keep these content-block rules scoped so the summary does not
+        // inherit the main-container margins and container chrome.
+        .content-block {
             .actions {
                 background: var(--section-background);
             }
