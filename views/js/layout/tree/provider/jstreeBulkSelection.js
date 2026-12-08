@@ -473,6 +473,7 @@ define([
                 var members = [];
                 var childClasses = [];
                 var seen = {};
+                var seenClasses = {};
                 var path = _.assign({}, ancestors);
 
                 if (path[currentUri]) {
@@ -592,22 +593,25 @@ define([
                             return;
                         }
 
-                        if (offset === 0) {
-                            _.forEach(_.filter(nodes, {type: 'class'}), function (node) {
-                                var attributes = node.attributes || {};
-                                if (!attributes['data-uri']) {
-                                    invalid = true;
-                                } else if (!/(^|\s)private(\s|$)/.test(attributes.class || '')) {
-                                    childClasses.push({
-                                        uri: attributes['data-uri'],
-                                        label: decodeLabel(node.data)
-                                    });
-                                }
-                            });
-                        }
+                        _.forEach(_.filter(nodes, {type: 'class'}), function (node) {
+                            var attributes = node.attributes || {};
+                            if (!attributes['data-uri']) {
+                                invalid = true;
+                            } else if (seenClasses[attributes['data-uri']]) {
+                                // The same subclass can appear across pages of
+                                // the total-node slice; queue it only once.
+                                return;
+                            } else if (!/(^|\s)private(\s|$)/.test(attributes.class || '')) {
+                                seenClasses[attributes['data-uri']] = true;
+                                childClasses.push({
+                                    uri: attributes['data-uri'],
+                                    label: decodeLabel(node.data)
+                                });
+                            }
+                        });
                         if (invalid) {
                             result.reject();
-                        } else if (instances.length === pageSize) {
+                        } else if (nodes.length === pageSize) {
                             loadPage(offset + pageSize);
                         } else {
                             loadChildren(0);
