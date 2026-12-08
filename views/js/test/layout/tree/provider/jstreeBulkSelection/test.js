@@ -381,11 +381,12 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
             assert.equal(requests[0].options.data.classUri, 'parent', 'loads the selected class');
             assert.ok($items.first().prop('disabled'), 'selection is locked while loading');
             requests[0].deferred.resolve({
-                tree: instances.concat([{type: 'class', data: 'Child', attributes: {'data-uri': 'child'}}]),
+                tree: [{type: 'class', data: 'Child', attributes: {'data-uri': 'child'}}]
+                    .concat(instances.slice(0, 29)),
                 permissions: {data: {one: ['READ']}}
             });
             assert.equal(requests[1].options.data.offset, 30, 'loads the next page');
-            requests[1].deferred.resolve([]);
+            requests[1].deferred.resolve([instances[29]]);
             assert.equal(requests[2].options.data.classUri, 'child', 'loads the subclass');
             requests[2].deferred.resolve([resource('two')]);
 
