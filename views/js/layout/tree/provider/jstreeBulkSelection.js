@@ -77,6 +77,38 @@ define([
             return nodeContext && (nodeContext.uri || nodeContext.id || nodeContext.classUri);
         }
 
+        function getEncodedUri(value) {
+            if (!_.isString(value)) {
+                return value;
+            }
+            try {
+                return uri.encode(value);
+            } catch (e) {
+                return value;
+            }
+        }
+
+        // Completion events and action payloads mix raw resource URIs with the
+        // encoded DOM ids used by the tree markup: normalize both back to the
+        // raw key form used by the catalog.
+        function getCatalogKey(value) {
+            if (!_.isString(value)) {
+                return value;
+            }
+            if (catalog[value]) {
+                return value;
+            }
+            try {
+                var decoded = uri.decode(value);
+                if (decoded && (catalog[decoded] || classMembers[decoded])) {
+                    return decoded;
+                }
+            } catch (e) {
+                // keep the original value
+            }
+            return value;
+        }
+
         function getValidLastNodeContext() {
             if (lastNodeContextStale) {
                 return {};
@@ -90,8 +122,21 @@ define([
                 lastNodeContextStale = false;
             }
             var selection = getBulkSelection();
-            var actionContext = selection.length === 1 ? selection[0] :
-                selection.length ? selection : getValidLastNodeContext();
+            var actionContext;
+
+            if (selection.length === 1) {
+                // Preserve the tree-provider convention (see jstree onselect):
+                // `uri`/`classUri` carry the encoded DOM ids — the delete
+                // completion re-uses actionContext.uri as the `removenode`
+                // DOM id — while `id` stays the raw resource URI used by the
+                // request payloads.
+                actionContext = _.assign({}, selection[0], {
+                    uri: getEncodedUri(selection[0].uri),
+                    classUri: getEncodedUri(selection[0].classUri)
+                });
+            } else {
+                actionContext = selection.length ? selection : getValidLastNodeContext();
+            }
             actionContext.tree = $container[0];
             return actionContext;
         }
@@ -192,15 +237,25 @@ define([
             });
         }
 
-        function emitChange() {
+        function emitChange(userDriven) {
             if ($clearControl) {
                 $clearControl.prop('hidden', _.isEmpty(catalog));
             }
             $container.trigger('bulkselectionchange', [getBulkSelection()]);
             if (actionManagerRef) {
                 var actionContext = getActionContext();
-                actionManagerRef.updateContext(actionContext);
-                restrictTreeActions(actionContext);
+                var owner = actionManagerRef._bulkSelectionOwner;
+
+                if (!userDriven && owner && owner !== $container[0]) {
+                    // Another tree owns the action bar: a background change here
+                    // (reconciliation, delete completion) must not republish this
+                    // tree's context over the active one. The catalog, summary
+                    // and panel still reconcile below.
+                } else {
+                    actionManagerRef._bulkSelectionOwner = $container[0];
+                    actionManagerRef.updateContext(actionContext);
+                    restrictTreeActions(actionContext);
+                }
             }
             if (!summary) {
                 initSummary();
@@ -210,6 +265,11 @@ define([
             }
             syncRightPanel();
             syncContentActions();
+        }
+
+        function getNodeLabel($li) {
+            var $anchor = $li.children('a').first();
+            return $.trim($anchor.attr('title') || $anchor.text());
         }
 
         function ensureCheckbox($li) {
@@ -234,8 +294,10 @@ define([
             // are not allowed inside an <a>, and both controls must stay
             // independently focusable.
             if (!$checkbox.length) {
+                // Include the node label: a bare "Select resource" name is not
+                // distinguishable when tabbing through the tree (WCAG 2.1).
                 $checkbox = $('<input type="checkbox" class="bulk-select-checkbox"/>')
-                    .attr('aria-label', __('Select resource'));
+                    .attr('aria-label', __('Select resource %s', getNodeLabel($li) || __('resource')));
                 $anchor.after($checkbox);
             }
 
@@ -309,6 +371,20 @@ define([
                     if (members !== null) {
                         classMembers[classUri] = members;
                         completeClassMembers[classUri] = true;
+                    } else {
+                        // The DOM view is partial, so it cannot replace the cached
+                        // membership. But an authoritative count that contradicts
+                        // the cache (e.g. a resource was added beyond the loaded
+                        // page) invalidates the cached membership: the class
+                        // checkbox is then recomputed from the visible selection
+                        // instead of claiming a stale complete state. Selected
+                        // resource ids are kept.
+                        var cachedCount = _.isArray(classMembers[classUri]) ? classMembers[classUri].length : null;
+                        var declaredCount = $class.attr('data-count');
+                        if (cachedCount !== null && declaredCount !== undefined &&
+                            !_.isNaN(Number(declaredCount)) && Number(declaredCount) !== cachedCount) {
+                            delete classMembers[classUri];
+                        }
                     }
                 }
             });
@@ -342,7 +418,7 @@ define([
                 var checked = !!members && members.length > 0 && selectedCount === members.length;
 
                 ensureCheckbox($class)
-                    .attr('aria-label', __('Select class'))
+                    .attr('aria-label', __('Select class %s', classLabels[classUri] || getNodeLabel($class) || __('class')))
                     .prop('checked', checked)
                     .prop('indeterminate', selectedCount > 0 && !checked)
                     .prop('disabled', loading);
@@ -396,7 +472,7 @@ define([
                     !_.includes(knownMembers, itemUri)) {
                     delete catalog[itemUri];
                     changed = true;
-                    if (itemUri === getNodeContextUri(lastNodeContext)) {
+                    if (matchesContextUri(itemUri)) {
                         removedContext = true;
                     }
                 }
@@ -455,7 +531,7 @@ define([
             }
 
             syncDom();
-            emitChange();
+            emitChange(true);
         }
 
         function loadClassSelection(classUri, classLabel, load) {
@@ -616,7 +692,10 @@ define([
                         });
                         if (invalid) {
                             result.reject();
-                        } else if (nodes.length === pageSize) {
+                        } else if (instances.length === pageSize) {
+                            // The endpoint pages only direct instances: subclasses
+                            // are returned in full on every page, so the total node
+                            // count must not drive the continuation check.
                             loadPage(offset + pageSize);
                         } else {
                             loadChildren(0);
@@ -679,7 +758,7 @@ define([
                         delete catalog[itemUri];
                     }
                 });
-                emitChange();
+                emitChange(true);
             }).fail(function () {
                 if (version === selectionVersion) {
                     feedback($('#feedback-box').length ? $('#feedback-box') : $container)
@@ -710,13 +789,13 @@ define([
             }
             loading = false;
             syncDom();
-            emitChange();
+            emitChange(true);
         }
 
         function unselect(itemUri) {
             delete catalog[itemUri];
             syncDom();
-            emitChange();
+            emitChange(true);
         }
 
         function updateSummaryList(list, items) {
@@ -836,18 +915,42 @@ define([
             syncRightPanel();
         }
 
+        function matchesContextUri(value) {
+            var contextUri = getNodeContextUri(lastNodeContext);
+            if (!value || !_.isString(contextUri)) {
+                return false;
+            }
+            if (value === contextUri) {
+                return true;
+            }
+            try {
+                return uri.decode(contextUri) === value;
+            } catch (e) {
+                return false;
+            }
+        }
+
         function removeFromCatalogByNodes(nodes) {
             var changed = false;
+            var removed = false;
             var removedContext = false;
             _.forEach(_.castArray(nodes), function (node) {
                 var itemUri = _.isString(node) ? node : node && (node.uri || node.id);
+                if (!itemUri) {
+                    return;
+                }
+                // A resolvable node proves a deletion happened, even when the
+                // resource was not selected: an in-flight class load that staged
+                // this resource must be invalidated as well.
+                removed = true;
+                itemUri = getCatalogKey(itemUri);
                 var removedUris = (classMembers[itemUri] || [itemUri]).slice();
                 _.forEach(removedUris, function (removedUri) {
                     if (removedUri && catalog[removedUri]) {
                         delete catalog[removedUri];
                         changed = true;
                     }
-                    if (removedUri && removedUri === getNodeContextUri(lastNodeContext)) {
+                    if (removedUri && matchesContextUri(removedUri)) {
                         removedContext = true;
                     }
                     _.forEach(classMembers, function (members) {
@@ -858,15 +961,20 @@ define([
                     delete classMembers[itemUri];
                     delete completeClassMembers[itemUri];
                 }
-                if (itemUri && itemUri === getNodeContextUri(lastNodeContext)) {
+                if (matchesContextUri(itemUri)) {
                     removedContext = true;
                 }
             });
             if (removedContext) {
                 lastNodeContextStale = true;
             }
-            if (changed) {
+            if (removed) {
+                // Invalidate any pending load even when the selection itself did
+                // not change: staged results for deleted resources must not be
+                // committed. Failed and canceled deletions never reach this path.
                 selectionVersion++;
+            }
+            if (changed) {
                 syncDom();
                 emitChange();
             }

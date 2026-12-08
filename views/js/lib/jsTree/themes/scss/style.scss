@@ -238,8 +238,11 @@
         box-sizing: border-box;
 
         // The label is a shrinkable flex item so a long label truncates
-        // instead of pushing the checkbox outside the row.
+        // instead of pushing the checkbox outside the row. The height is
+        // reset as well: `.tree li a, span` fixes it at 20px while themed
+        // anchors carry a taller line-height, which would clip the text.
         > .bulk-select-label {
+            height: auto;
             flex: 0 1 auto;
             min-width: 0;
             overflow: hidden;

@@ -913,14 +913,30 @@ define([
             }
 
             /**
+             * Apply a permissions payload: initialize the supported rights first
+             * (only when no rights are known yet), then store the per-resource
+             * ACL entries.
+             * @param {Object} permissions - permissions payload
+             */
+            function applyPermissionsPayload(permissions){
+                if (permissions && permissions.supportedRights &&
+                    permissions.supportedRights.length &&
+                    permissionsManager.getRights().length === 0) {
+
+                    permissionsManager.setSupportedRights(permissions.supportedRights);
+                }
+                if (permissions && permissions.data) {
+                    permissionsManager.addPermissions(permissions.data);
+                }
+            }
+
+            /**
              * Apply permission data that was staged by getTreeData, e.g. by a
              * bulk-selection class load, once the consumer accepted the result.
-             * @param {Object|Array} permissionData - permissions payload
+             * @param {Object} permissionData - permissions payload
              */
             function applyStagedPermissions(permissionData){
-                if (permissionData) {
-                    permissionsManager.addPermissions(permissionData);
-                }
+                applyPermissionsPayload(permissionData);
             }
 
             /**
@@ -934,26 +950,18 @@ define([
              */
             function getTreeData(response, deferPermissions){
                 var treeData = response.tree || response;
-                var currentRights;
 
                 helpers.setTreeLevels(response);
 
                 if(response.permissions){
-                    currentRights = permissionsManager.getRights();
-
-                    if(response.permissions.supportedRights &&
-                        response.permissions.supportedRights.length &&
-                        currentRights.length === 0) {
-
-                        permissionsManager.setSupportedRights(response.permissions.supportedRights);
-
-                    }
-                    if(response.permissions.data){
-                        if (deferPermissions) {
-                            treeData.permissions = response.permissions.data;
-                        } else {
-                            permissionsManager.addPermissions(response.permissions.data);
-                        }
+                    if (deferPermissions) {
+                        // Stage the whole payload on the returned tree: neither the
+                        // supported rights nor the ACL entries may reach the shared
+                        // store before the consumer commits the result, otherwise a
+                        // load that ends up superseded leaves partially applied data.
+                        treeData.permissions = response.permissions;
+                    } else {
+                        applyPermissionsPayload(response.permissions);
                     }
                 }
                 return treeData;

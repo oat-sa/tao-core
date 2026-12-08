@@ -173,6 +173,12 @@
         padding: 20px;
         overflow-y: auto;
         @include flex-container(wrap);
+    }
+
+    // Nested form/container rules stay scoped to .content-block: the bulk
+    // selection summary reuses the .data-container/.container-content markup
+    // but must not inherit the content-block sizing (e.g. min-height 250px).
+    .content-block {
         & > .grid-container {
             width : 100%;
         }

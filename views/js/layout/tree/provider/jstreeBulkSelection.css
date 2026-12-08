@@ -30,8 +30,12 @@
 }
 
 /* The label must be able to shrink, otherwise a long label pushes the
- * checkbox out of its column. */
+ * checkbox out of its column. The height is reset as well: the base theme
+ * fixes `.tree li span` at 20px while themed anchors carry a taller
+ * line-height, and a fixed height combined with `overflow: hidden` would
+ * clip the text vertically. */
 .tree .bulk-select-label {
+    height: auto;
     flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
