@@ -531,6 +531,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
     });
 
     QUnit.test('no gap between Classes and Individual items sections', function (assert) {
+        var done = assert.async();
         var $fixture = $('#qunit-fixture');
         var callbacks = {
             onparse: function (html) { return $(html); },
@@ -565,14 +566,18 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         $items.eq(1).prop('checked', true).trigger('change');
         $items.eq(2).prop('checked', true).trigger('change');
 
-        var $host = $fixture.find('.bulk-selection-summary-host');
-        var classesBottom = $host.find('.selection-summary-classes')[0].getBoundingClientRect().bottom;
-        var individualTop = $host.find('.selection-summary-individual')[0].getBoundingClientRect().top;
-        assert.ok(individualTop - classesBottom <= 1, 'individual section follows classes without a gap');
-        assert.equal($host.find('.selection-summary-title').text(), 'Individual items (1)');
+        setTimeout(function () {
+            var $host = $fixture.find('.bulk-selection-summary-host');
+            var classesBottom = $host.find('.selection-summary-classes')[0].getBoundingClientRect().bottom;
+            var individualTop = $host.find('.selection-summary-individual')[0].getBoundingClientRect().top;
+            assert.ok(individualTop - classesBottom <= 1, 'individual section follows classes without a gap');
+            assert.equal($host.find('.selection-summary-title').text(), 'Individual items (1)');
+            done();
+        }, 50);
     });
 
     QUnit.test('class with unloaded members is not listed as fully selected', function (assert) {
+        var done = assert.async();
         var $fixture = $('#qunit-fixture');
         var callbacks = {
             onparse: function (html) { return $(html); },
@@ -602,10 +607,13 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, crea
         $items.eq(0).prop('checked', true).trigger('change');
         $items.eq(1).prop('checked', true).trigger('change');
 
-        var $host = $fixture.find('.bulk-selection-summary-host');
-        assert.equal($host.find('.selection-summary-classes li').length, 0, 'partially loaded class is not listed');
-        assert.equal($host.find('.selection-summary-individual li').length, 2, 'items stay in Individual items');
-        assert.equal($host.find('.selection-summary-title').text(), 'Individual items (2)');
+        setTimeout(function () {
+            var $host = $fixture.find('.bulk-selection-summary-host');
+            assert.equal($host.find('.selection-summary-classes li').length, 0, 'partially loaded class is not listed');
+            assert.equal($host.find('.selection-summary-individual li').length, 2, 'items stay in Individual items');
+            assert.equal($host.find('.selection-summary-title').text(), 'Individual items (2)');
+            done();
+        }, 50);
     });
 
     QUnit.test('summary includes fully selected subclasses not loaded in the tree', function (assert) {
