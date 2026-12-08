@@ -44,6 +44,16 @@
     padding: 20px;
 }
 
+/*
+ * The summary is toggled with the `hidden` class. Backoffice ships a global
+ * `.hidden` utility, but this module must not depend on it: contexts without
+ * that stylesheet (e.g. the QUnit page) would render the summary when it
+ * should be collapsed.
+ */
+.bulk-selection-summary-host.hidden {
+    display: none;
+}
+
 .bulk-selection-summary-host .selection-summary-panel {
     width: 100%;
     max-width: 540px;
