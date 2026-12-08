@@ -50,9 +50,10 @@ define(['layout/actions/buildBulkExportRequest'], function (buildBulkExportReque
         assert.strictEqual(data.type, 'instance', 'type is instance');
 
         const instances = JSON.parse(decodeURIComponent(data.instances));
+        // tao_helpers_Uri::encode: '://' -> _2_, '/' -> _1_, '.' -> _0_, '#' -> _3_
         assert.deepEqual(
             instances,
-            ['http_2F_2Ftao_1F_2Ftao_1F_2FItem_0Frdf_3Fi1'],
+            ['http_2_tao_0_test_1_Item_0_rdf_3_i1'],
             'instances carries the encoded uri'
         );
         assert.equal(instances.length, 1, 'one instance');
@@ -72,8 +73,8 @@ define(['layout/actions/buildBulkExportRequest'], function (buildBulkExportReque
 
         const instances = JSON.parse(decodeURIComponent(data.instances));
         assert.equal(instances.length, 2, 'duplicated uris are removed');
-        assert.ok(instances.indexOf('http_2F_2Ftao_1F_2Ftao_1F_2FItem_0Frdf_3Fi1') > -1, 'first uri is encoded');
-        assert.ok(instances.indexOf('http_2F_2Ftao_1F_2Ftao_1F_2FItem_0Frdf_3Fi2') > -1, 'second uri is encoded');
+        assert.ok(instances.indexOf('http_2_tao_0_test_1_Item_0_rdf_3_i1') > -1, 'first uri is encoded');
+        assert.ok(instances.indexOf('http_2_tao_0_test_1_Item_0_rdf_3_i2') > -1, 'second uri is encoded');
     });
 
     QUnit.test('falls back to rootClassUri and id when classUri/uri are missing', function (assert) {
@@ -89,6 +90,6 @@ define(['layout/actions/buildBulkExportRequest'], function (buildBulkExportReque
 
         const instances = JSON.parse(decodeURIComponent(data.instances));
         assert.equal(instances.length, 2, 'both ids are collected');
-        assert.ok(instances.indexOf('http_2F_2Ftao_1F_2Ftao_1F_2FItem_0Frdf_3Fi8') > -1, 'ids are encoded in instances');
+        assert.ok(instances.indexOf('http_2_tao_0_test_1_Item_0_rdf_3_i8') > -1, 'ids are encoded in instances');
     });
 });
