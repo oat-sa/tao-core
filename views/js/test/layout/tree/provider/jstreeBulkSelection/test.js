@@ -381,9 +381,16 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
                 '</div></div>'
             );
             var $tree = $fixture.find('.tree');
-            createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree', rootClassUri: 'root'}, {}, function (response) {
+            createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree', rootClassUri: 'root'}, {}, function (response, deferPermissions) {
                 parsedResponses.push(response);
-                return response.tree || response;
+                // Mirror the provider's getTreeData contract: when the caller
+                // defers permissions, the payload is staged on the returned
+                // tree instead of being applied right away.
+                var tree = response.tree || response;
+                if (deferPermissions && response.permissions) {
+                    tree.permissions = response.permissions;
+                }
+                return tree;
             }, function (permissionData) {
                 appliedPermissions.push(permissionData);
                 eventsOrder.push('apply');
@@ -1145,7 +1152,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
             })
                 .attach(callbacks, actions);
             callbacks.onload();
-            bulk = $tree.data('jstreeBulkSelection');
+            var bulk = $tree.data('jstreeBulkSelection');
 
             // Phase 1: an unrelated deletion while a class load is in flight must
             // not discard the load.
@@ -1164,7 +1171,10 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
                 // must still invalidate that load.
                 $tree.find('li[data-uri="parent"] > input.bulk-select-checkbox').prop('checked', true).trigger('change');
                 assert.equal(requests[1].options.data.classUri, 'parent', 'restarts the class load');
-                requests[1].deferred.resolve(page.concat([
+                // Exactly pageSize instances (one of them the soon-to-be-deleted
+                // resource) so the traversal keeps paging and the deletion can
+                // invalidate the load while it is still in flight.
+                requests[1].deferred.resolve(page.slice(0, 29).concat([
                     {type: 'instance', data: 'Del', attributes: {'data-uri': 'p-del'}}
                 ]));
                 assert.equal(requests[2].options.data.offset, 30, 'pages the in-flight load');
