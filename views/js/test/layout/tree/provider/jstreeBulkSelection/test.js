@@ -1108,6 +1108,9 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
         var $tree = $fixture.find('.tree');
         var bulk = createBulkSelection($tree, {sectionId: 'manage_items'});
         bulk.attach(callbacks, actions);
+        // The factory result only exposes lifecycle helpers; the selection
+        // API (showActionContent, ...) lives on the attached provider.
+        var provider = $tree.data('jstreeBulkSelection');
         callbacks.onload();
         var $contentBlock = $fixture.find('.content-block');
 
@@ -1115,7 +1118,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
         var $host = $fixture.find('.bulk-selection-summary-host');
         assert.notOk($host.hasClass('hidden'), 'summary is visible before the export form opens');
 
-        bulk.showActionContent();
+        provider.showActionContent();
         assert.ok($host.hasClass('hidden'), 'export form hides the summary');
         assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'), 'export form reveals the content block');
 
@@ -1196,24 +1199,31 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
         var $tree = $fixture.find('.tree');
         var bulk = createBulkSelection($tree, {sectionId: 'manage_items'});
         bulk.attach(callbacks, actions);
+        // The factory result only exposes lifecycle helpers; the selection
+        // API (showActionContent, unselect, ...) lives on the attached provider.
+        var provider = $tree.data('jstreeBulkSelection');
         callbacks.onload();
         var $contentBlock = $fixture.find('.content-block');
         var $items = $tree.find('li.node-instance > input.bulk-select-checkbox');
 
         $items.eq(0).prop('checked', true).trigger('change');
+        $items.eq(1).prop('checked', true).trigger('change');
         var $host = $fixture.find('.bulk-selection-summary-host');
-        bulk.showActionContent();
+        provider.showActionContent();
         assert.ok($host.hasClass('hidden'), 'export form hides the summary');
 
-        bulk.unselect('one');
+        // Unselect one of the two resources: the remaining selection keeps
+        // the summary visible, so the assertions really check that unselect
+        // dropped the content override.
+        provider.unselect('one');
         assert.notOk($host.hasClass('hidden'), 'unselecting a resource restores the summary');
         assert.ok($contentBlock.hasClass('bulk-selection-content-hidden'), 'unselecting a resource hides the content block');
 
         $items.eq(0).prop('checked', true).trigger('change');
-        bulk.showActionContent();
+        provider.showActionContent();
         assert.ok($host.hasClass('hidden'), 'export form hides the summary again');
 
-        bulk.clearSelection();
+        provider.clearSelection();
         // With an empty catalog the summary is hidden either way, so re-select
         // one resource: the summary only comes back if clearSelection dropped
         // the override.
@@ -1246,6 +1256,9 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
         var $tree = $fixture.find('.tree');
         var bulk = createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree'});
         bulk.attach(callbacks, actions);
+        // The factory result only exposes lifecycle helpers; the selection
+        // API (showActionContent, ...) lives on the attached provider.
+        var provider = $tree.data('jstreeBulkSelection');
         callbacks.onload();
         var $contentBlock = $fixture.find('.content-block');
 
@@ -1253,7 +1266,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
         // loading; the successful request restores the summary instead of
         // wiping the mounted form with an empty container.
         $tree.find('li.node-class > input.bulk-select-checkbox').prop('checked', true).trigger('change');
-        bulk.showActionContent();
+        provider.showActionContent();
         var $host = $fixture.find('.bulk-selection-summary-host');
         assert.ok($host.hasClass('hidden'), 'the export form hides the summary while the request is pending');
 
@@ -1263,7 +1276,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
         }]);
         setTimeout(function () {
             try {
-                assert.equal(bulk.getBulkSelection().length, 1, 'the class selection committed the loaded resource');
+                assert.equal(provider.getBulkSelection().length, 1, 'the class selection committed the loaded resource');
                 assert.notOk($host.hasClass('hidden'), 'the completed request restores the summary');
                 assert.ok($contentBlock.hasClass('bulk-selection-content-hidden'),
                     'the completed request hands the panel back to the summary, keeping the mounted form');
@@ -1297,15 +1310,18 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
         var $tree = $fixture.find('.tree');
         var bulk = createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree'});
         bulk.attach(callbacks, actions);
+        // The factory result only exposes lifecycle helpers; the selection
+        // API (showActionContent, ...) lives on the attached provider.
+        var provider = $tree.data('jstreeBulkSelection');
         callbacks.onload();
         var $contentBlock = $fixture.find('.content-block');
         $tree.find('li.node-class > input.bulk-select-checkbox').prop('checked', true).trigger('change');
-        bulk.showActionContent();
+        provider.showActionContent();
         var $host = $fixture.find('.bulk-selection-summary-host');
         requests[0].reject();
         setTimeout(function () {
             try {
-                assert.equal(bulk.getBulkSelection().length, 0, 'the failed request did not commit anything');
+                assert.equal(provider.getBulkSelection().length, 0, 'the failed request did not commit anything');
                 assert.ok($host.hasClass('hidden'), 'the failed request keeps the export form override');
                 assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'),
                     'the failed request keeps the content block revealed');
