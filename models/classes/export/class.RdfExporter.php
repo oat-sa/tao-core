@@ -77,25 +77,38 @@ class tao_models_classes_export_RdfExporter extends Configurable implements tao_
      */
     public function export($formValues, $destination)
     {
-        if (isset($formValues['filename'], $formValues['resource'])) {
-            $class = new core_kernel_classes_Class($formValues['resource']);
-            $adapter = new tao_helpers_data_GenerisAdapterRdf();
-            $rdf = $adapter->export($class);
+        $rdf = '';
+        $resources = [];
 
-            if (!empty($rdf)) {
-                $name = $formValues['filename'] . '_' . time() . '.rdf';
-                $path = tao_helpers_File::concat([$destination, $name]);
-
-                if (!tao_helpers_File::securityCheck($path, true)) {
-                    throw new Exception('Unauthorized file name');
-                }
-
-                if (file_put_contents($path, $rdf)) {
-                    $this->getEventManager()->trigger(new RdfExportEvent($class));
-
-                    return $path;
-                }
+        if (isset($formValues['filename'], $formValues['instances']) && is_array($formValues['instances'])) {
+            foreach ($formValues['instances'] as $uri) {
+                $resources[] = new core_kernel_classes_Resource((string)$uri);
             }
+
+            $rdf = $this->getRdfString($resources);
+        } elseif (isset($formValues['filename'], $formValues['resource'])) {
+            $resources[] = new core_kernel_classes_Class($formValues['resource']);
+            $adapter = new tao_helpers_data_GenerisAdapterRdf();
+            $rdf = $adapter->export($resources[0]);
+        }
+
+        if (empty($rdf) || empty($resources)) {
+            return '';
+        }
+
+        $name = $formValues['filename'] . '_' . time() . '.rdf';
+        $path = tao_helpers_File::concat([$destination, $name]);
+
+        if (!tao_helpers_File::securityCheck($path, true)) {
+            throw new Exception('Unauthorized file name');
+        }
+
+        if (file_put_contents($path, $rdf)) {
+            foreach ($resources as $resource) {
+                $this->getEventManager()->trigger(new RdfExportEvent($resource));
+            }
+
+            return $path;
         }
 
         return '';
