@@ -1050,7 +1050,6 @@ define([
             var removed = false;
             var removedContext = false;
             var affectsActiveLoad = false;
-            clearContentReveal();
             _.forEach(_.castArray(nodes), function (node) {
                 var itemUri = _.isString(node) ? node : node && (node.uri || node.id);
                 if (!itemUri) {
@@ -1104,6 +1103,12 @@ define([
                 }
             }
             if (changed) {
+                // The deletion removed resources from the current selection:
+                // drop the content overrides so the panel shows the updated
+                // selection summary. A deletion that does not touch the
+                // selection (e.g. an unrelated resource deleted while an
+                // export form is open) keeps the overrides intact.
+                clearContentReveal();
                 syncDom();
                 emitChange();
             }
