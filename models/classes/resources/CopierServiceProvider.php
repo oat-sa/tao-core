@@ -29,6 +29,7 @@ use oat\oatbox\event\EventManager;
 use oat\oatbox\filesystem\FileSystemService;
 use oat\tao\model\resources\Service\ClassMover;
 use oat\tao\model\resources\Service\InstanceCopier;
+use oat\tao\model\resources\Service\BulkInstanceCopyService;
 use oat\tao\model\resources\Service\ClassCopierProxy;
 use oat\tao\model\resources\Service\ClassMetadataMapper;
 use oat\tao\model\resources\Service\ClassMetadataCopier;
@@ -40,6 +41,7 @@ use oat\tao\model\resources\Service\RootClassesListService;
 use oat\generis\model\fileReference\FileReferenceSerializer;
 use oat\tao\model\resources\Specification\RootClassSpecification;
 use oat\generis\model\DependencyInjection\ContainerServiceProviderInterface;
+use oat\oatbox\log\LoggerService;
 use oat\tao\model\TaoOntology;
 use oat\tao\model\Translation\Service\TranslationMoveService;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
@@ -170,6 +172,17 @@ class CopierServiceProvider implements ContainerServiceProviderInterface
                     service(ClassMover::class),
                     service(InstanceMover::class),
                     service(Ontology::SERVICE_ID),
+                ]
+            );
+
+        $services
+            ->set(BulkInstanceCopyService::class, BulkInstanceCopyService::class)
+            ->public()
+            ->args(
+                [
+                    service(ResourceTransferProxy::class),
+                    service(Ontology::SERVICE_ID),
+                    service(LoggerService::SERVICE_ID),
                 ]
             );
     }
