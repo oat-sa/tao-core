@@ -60,7 +60,9 @@ define([
 
     const messages = {
         // prettier-ignore
-        confirmMove: __('The properties of the source class will be replaced by those of the destination class. This might result in a loss of metadata. Continue anyway?')
+        confirmMove: __('The properties of the source class will be replaced by those of the destination class. This might result in a loss of metadata. Continue anyway?'),
+        // prettier-ignore
+        confirmCopy: __('The properties of the source class will be replaced by those of the destination class. This might result in a loss of metadata. Continue anyway?')
     };
 
     /**
@@ -525,12 +527,12 @@ define([
         });
 
         /**
-         * Register the copyTo action: select a destination class to copy a resource
+         * Register the copyTo action: select a destination class to copy resources
          *
          * @this the action (once register it is bound to an action object)
          *
-         * @param {Object[]|Object} actionContext - single or multiple action contexts
-         * @returns {Promise<String>} with the new resource URI
+         * @param {Object|Object[]} actionContext - single or multiple action contexts
+         * @returns {Promise<String>} with the destination class URI
          */
         binder.register('copyTo', function copyTo(actionContext) {
             //create the container manually...
@@ -543,12 +545,19 @@ define([
                 }
             });
 
+            const isBulk = _.isArray(actionContext);
+
             return new Promise((resolve, reject) => {
-                //set up a destination selector
-                destinationSelectorFactory($container, {
+                //the bulk selection publishes an array of contexts sharing the same root class
+                const contexts = isBulk ? actionContext : [actionContext];
+                const rootClassUri = contexts[0].rootClassUri;
+                const selectedUri = _.map(contexts, 'id');
+                const selectedData = _.map(contexts, a => ({ id: a.id, signature: a.signature }));
+
+                const selectorOptions = {
                     showACL: !!module.config().aclTransferMode,
                     aclTransferMode: module.config().aclTransferMode,
-                    classUri: actionContext.rootClassUri,
+                    classUri: rootClassUri,
                     preventSelection(nodeUri, node, $node) {
                         //prevent selection on nodes without WRITE permissions
                         if (($node.length && $node.data('access') === 'partial') || $node.data('access') === 'denied') {
@@ -559,9 +568,35 @@ define([
                                 return true;
                             }
                         }
+
+                        //prevent selection on nodes that are already the containers of the resources
+                        if (isBulk) {
+                            const uriList = [nodeUri];
+                            $node.parents('.class').each(function () {
+                                if (this.dataset.uri !== rootClassUri) {
+                                    uriList.push(this.dataset.uri);
+                                }
+                            });
+
+                            if (_.intersection(selectedUri, uriList).length) {
+                                feedback().warning(
+                                    __('You cannot copy the selected resources in the class %s', node.label),
+                                    { encodeHtml: false }
+                                );
+                                return true;
+                            }
+                        }
+
                         return false;
                     }
-                })
+                };
+
+                //a bulk copy may replace the properties of the destination class, ask for a confirmation
+                if (isBulk) {
+                    selectorOptions.confirm = messages.confirmCopy;
+                }
+
+                destinationSelectorFactory($container, selectorOptions)
                     .on('query', function onQuery(params) {
                         //asks only classes
                         params.classOnly = true;
@@ -577,21 +612,70 @@ define([
                         if (!_.isEmpty(destinationClassUri)) {
                             this.disable();
 
-                            resourceProvider
-                                .copyTo(actionContext.id, destinationClassUri, actionContext.signature, aclTransferMode)
-                                .then(result => {
-                                    if (result && result.uri) {
-                                        feedback().success(__('Resource copied'));
+                            if (!isBulk) {
+                                resourceProvider
+                                    .copyTo(actionContext.id, destinationClassUri, actionContext.signature, aclTransferMode)
+                                    .then(result => {
+                                        if (result && result.uri) {
+                                            feedback().success(__('Resource copied'));
+
+                                            //backward compatible for jstree
+                                            if (actionContext.tree) {
+                                                $(actionContext.tree).trigger('refresh.taotree', [result]);
+                                            }
+                                            return resolve(result);
+                                        }
+                                        return reject(new Error(__('Unable to copy the resource')));
+                                    })
+                                    .catch(err => this.trigger('error', err));
+
+                                return;
+                            }
+
+                            //bulk copy: resubmit with the confirmation flag once the metadata diff is accepted
+                            const submitCopy = confirmed =>
+                                resourceProvider
+                                    .copyTo(selectedData, destinationClassUri, null, aclTransferMode, confirmed)
+                                    .then(result => {
+                                        if (result && result.status === 'diff' && !confirmed) {
+                                            this.enable();
+                                            confirmDialog(messages.confirmCopy, () => submitCopy(true), () => this.enable());
+                                            return null;
+                                        }
+                                        return result;
+                                    })
+                                    .then(result => {
+                                        if (result === null) {
+                                            return undefined;
+                                        }
+
+                                        const data = (result && result.data) || result;
+
+                                        if (!data) {
+                                            return reject(new Error(__('Unable to copy the resources')));
+                                        }
+
+                                        const failures = _.map(data.failures || [], 'message');
+
+                                        if (!data.succeeded) {
+                                            feedback().warning(__(failures.join(', ')));
+                                        } else if (failures.length) {
+                                            feedback().warning(
+                                                __('Some resources have not been copied: %s', failures.join(', '))
+                                            );
+                                        } else {
+                                            feedback().success(__('Resources copied'));
+                                        }
 
                                         //backward compatible for jstree
                                         if (actionContext.tree) {
-                                            $(actionContext.tree).trigger('refresh.taotree', [result]);
+                                            $(actionContext.tree).trigger('refresh.taotree', [destinationClassUri]);
                                         }
-                                        return resolve(result);
-                                    }
-                                    return reject(new Error(__('Unable to copy the resource')));
-                                })
-                                .catch(err => this.trigger('error', err));
+                                        return resolve(destinationClassUri);
+                                    })
+                                    .catch(err => this.trigger('error', err));
+
+                            submitCopy(false);
                         }
                     })
                     .on('error', reject);
