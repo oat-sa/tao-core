@@ -1097,9 +1097,25 @@ define([
             }
         }
 
+        /**
+         * Detects the reselection jquery.tree.js performs while a tree reload
+         * is in flight: the refresh handler saves the previous selection into
+         * settings.selected and the reselect loop consumes it before onload
+         * fires, resetting it to false. A selection callback that still sees
+         * the saved value is therefore reload-driven, while genuine user
+         * clicks always see false.
+         *
+         * @param {Object} [tree] - the jsTree instance given to onselect
+         * @returns {Boolean}
+         */
+        function isReloadDrivenReselect(tree) {
+            return !!(tree && tree.settings && tree.settings.selected !== false);
+        }
+
         function attach(treeCallbacks, actionManager) {
             var userOnparse = treeCallbacks.onparse;
             var userOnload = treeCallbacks.onload;
+            var userOnselect = treeCallbacks.onselect;
 
             // The tree can be re-initialized on the same container while the
             // underlying jsTree instance is kept. Bind the action manager
@@ -1154,6 +1170,26 @@ define([
                 });
 
                 return $node;
+            };
+
+            // A real tree reload reselects the previously selected row BEFORE
+            // the onload callback fires (jquery.tree.js "RESELECT PREVIOUSLY
+            // SELECTED"). While the persistent export-form override is
+            // mounted, that reload-driven reselection must neither republish
+            // the bulk context (change.taotree) nor re-run the row actions:
+            // controller/main.js replaces the mounted form with an empty
+            // container on a multi-selection context change when the
+            // selection summary is hidden by the override. Skipping the
+            // reselect callback keeps the mounted form; a genuine user click
+            // always runs with settings.selected === false and keeps the
+            // full provider behavior.
+            treeCallbacks.onselect = function (node, tree) {
+                if (actionContentVisible && isReloadDrivenReselect(tree)) {
+                    return false;
+                }
+                if (_.isFunction(userOnselect)) {
+                    return userOnselect.apply(this, arguments);
+                }
             };
 
             treeCallbacks.onload = function (tree) {
