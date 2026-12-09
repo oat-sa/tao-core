@@ -1,7 +1,7 @@
 /**
  * Copyright (c) 2026 Open Assessment Technologies SA;
  */
-define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provider/jstree'], function ($, createBulkSelection, jstreeProvider) {
+define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provider/jstree'], function ($, _, _treeLib, createBulkSelection, jstreeProvider) {
     'use strict';
 
     // Restores a stubbed $.ajax when a test finishes, even when the test failed
@@ -1130,6 +1130,126 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
         assert.ok($host.hasClass('hidden'), 'the export form override survives the tree reload');
         assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'),
             'the export form stays revealed after the tree reload');
+    });
+
+    QUnit.test('a real tree reload preserves the mounted export form through the reload-driven reselection', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var provider = null;
+        var onloads = 0;
+        var republishes = [];
+        var wipes = 0;
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () { onloads++; },
+            // Mimics the jstree provider onselect tail: a row selection
+            // republishes the context through change.taotree.
+            onselect: function (node) {
+                var $node = $(node);
+                var nodeContext = {
+                    id: $node.data('uri'),
+                    classUri: $node.closest('li.node-class').attr('id')
+                };
+                $fixture.find('.tree')
+                    .trigger('select.taotree', [nodeContext])
+                    .trigger('change.taotree', [provider.getActionContext(nodeContext)]);
+            }
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            // Mimics layout/actions.js + controller/main.js: a context change
+            // republishes, and a multi-selection context replaces the content
+            // block with an empty container unless the selection summary is
+            // visible (controller/main.js contextchange guard).
+            updateContext: function (context) {
+                republishes.push(context);
+                if (_.isArray(context) && context.length !== 1 &&
+                    !$fixture.find('.bulk-selection-summary-host:not(.hidden)').length) {
+                    wipes++;
+                    $fixture.find('.content-block').first()
+                        .html('<div class="main-container flex-container-form-main"></div>');
+                }
+            }
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"><div class="export-form">Export form</div></div></div>' +
+                '<div class="tree"><ul>' +
+                    // The li ids must match the data-uris: TAO trees carry the
+                    // encoded URI in the id, and the catalog reconciliation
+                    // compares the decoded id with the data-uri (a mismatch
+                    // would look like a resource moved to another class).
+                    '<li class="node-class open" id="parent" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                        '<li class="node-instance" id="one" data-uri="one"><a>One</a></li>' +
+                        '<li class="node-instance" id="two" data-uri="two"><a>Two</a></li>' +
+                    '</ul></li>' +
+                '</ul></div>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        // The change.taotree route used by the real provider onselect and
+        // layout/actions.js to push a new context.
+        $tree.on('change.taotree.reloadTest', function (e, context) {
+            actions.updateContext(context || {});
+        });
+
+        var bulk = createBulkSelection($tree, {sectionId: 'manage_items'});
+        bulk.attach(callbacks, actions);
+        // The factory result carries getActionContext (used by the jstree
+        // provider onselect), while the mounted API on the tree element
+        // carries showActionContent (used by the export action binder).
+        provider = {
+            getActionContext: bulk.getActionContext,
+            showActionContent: function () {
+                $tree.data('jstreeBulkSelection').showActionContent();
+            }
+        };
+
+        // Build the tree with the REAL jquery.tree engine: the callbacks the
+        // bulk selection wrapped become the jsTree callbacks, so the refresh
+        // below runs the production reselect-before-onload behavior instead of
+        // a stubbed onload call.
+        $tree.tree({
+            ui: {theme_name: false},
+            callback: callbacks
+        });
+        var tree = $.tree.reference($tree);
+        assert.equal(onloads, 1, 'the initial load completed');
+
+        // A genuine row selection: settings.selected is false, the full
+        // onselect behavior runs.
+        tree.select_branch($tree.find('#one'));
+        assert.equal(republishes.length, 1, 'a genuine row selection republishes the context');
+
+        // Two resources checked, then the export form is mounted.
+        $tree.find('li[data-uri="one"] > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+        $tree.find('li[data-uri="two"] > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+        assert.equal(republishes.length, 3, 'the checkbox changes republish the bulk context');
+        assert.equal(wipes, 0, 'the visible summary keeps the mounted form on checkbox changes');
+        provider.showActionContent();
+
+        // A real tree reload: jquery.tree.js reselects the previous row BEFORE
+        // the onload callback fires. With the export override active, that
+        // reselection must not republish the bulk context nor wipe the form.
+        tree.refresh();
+        assert.ok($tree.find('#one > a').first().hasClass('clicked'),
+            'the real reload reselected the previous row (reselect-before-onload path)');
+        assert.equal(onloads, 2, 'the reload completed and fired onload');
+        assert.equal(republishes.length, 3, 'the reload-driven reselection does not republish the bulk context');
+        assert.equal(wipes, 0, 'the mounted export form is not replaced with an empty container');
+        assert.ok($fixture.find('.content-block .export-form').length, 'the export form stays mounted');
+        assert.ok($fixture.find('.bulk-selection-summary-host').hasClass('hidden'),
+            'the export form override survives the reload');
+        assert.notOk($fixture.find('.content-block').hasClass('bulk-selection-content-hidden'),
+            'the content block stays revealed after the reload');
+
+        // A genuine click while the override is active still navigates: the
+        // full onselect runs and the mounted form is replaced by the row load.
+        tree.select_branch($tree.find('#two'));
+        assert.equal(republishes.length, 4, 'a genuine row click still republishes the context');
+        assert.equal(wipes, 1, 'a genuine row click still replaces the mounted form');
     });
 
     QUnit.test('move/copy destination reveal is cleared when the tree reload settles', function (assert) {
