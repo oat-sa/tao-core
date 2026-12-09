@@ -807,7 +807,6 @@ define([
             }
 
             activeLoad = load;
-            clearContentReveal();
             loading = true;
             syncDom();
             loadClassSelection(classUri, classLabel, load).done(function (result) {
@@ -835,6 +834,13 @@ define([
                         delete catalog[itemUri];
                     }
                 });
+                // Drop the content overrides only once the load actually
+                // succeeded: a form opened while the request was pending (e.g.
+                // an export form) must not be wiped by a failed selection, and
+                // the summary must be restored before emitChange() publishes
+                // the context (the contextchange listener keeps the mounted
+                // form only while the summary is visible).
+                clearContentReveal();
                 emitChange(true);
             }).fail(function () {
                 if (version === selectionVersion) {
