@@ -24,6 +24,8 @@
  *               2013-2022 (update and modification) Open Assessment Technologies SA.
  */
 
+declare(strict_types=1);
+
 use oat\oatbox\user\User;
 use oat\oatbox\event\EventManager;
 use oat\generis\model\OntologyRdfs;
@@ -43,7 +45,7 @@ use oat\tao\model\security\SignatureGenerator;
 use oat\tao\model\security\SignatureValidator;
 use oat\tao\model\taskQueue\TaskLogActionTrait;
 use oat\tao\model\controller\SignedFormInstance;
-use oat\tao\model\resources\Service\BulkInstanceCopyService;
+use oat\tao\model\task\BulkInstanceCopyTask;
 use oat\tao\model\resources\Service\ClassDeleter;
 use oat\tao\model\accessControl\PermissionChecker;
 use tao_helpers_form_FormContainer as FormContainer;
@@ -896,16 +898,17 @@ abstract class tao_actions_RdfController extends tao_actions_CommonModule
         // separate task.
 
         try {
-            $result = $this->getPsrContainer()
-                ->get(BulkInstanceCopyService::class)
-                ->copyAll($ids, $destinationClass->getUri(), $aclMode);
-
-            return $this->returnJson(
+            $task = $this->getQueueDispatcher()->createTask(
+                new BulkInstanceCopyTask(),
                 [
-                    'success' => true,
-                    'data' => $result
-                ]
+                    BulkInstanceCopyTask::PARAM_IDS => $ids,
+                    BulkInstanceCopyTask::PARAM_DESTINATION => $destinationClass->getUri(),
+                    BulkInstanceCopyTask::PARAM_ACL_MODE => $aclMode,
+                ],
+                __('Copying resources to "%s"', $destinationClass->getLabel())
             );
+
+            return $this->returnTaskJson($task);
         } catch (Throwable $exception) {
             $this->logError(
                 sprintf(

@@ -632,50 +632,41 @@ define([
                                 return;
                             }
 
-                            //bulk copy: resubmit with the confirmation flag once the metadata diff is accepted
-                            const submitCopy = confirmed =>
-                                resourceProvider
-                                    .copyTo(selectedData, destinationClassUri, null, aclTransferMode, confirmed)
-                                    .then(result => {
-                                        if (result && result.status === 'diff' && !confirmed) {
-                                            this.enable();
-                                            confirmDialog(messages.confirmCopy, () => submitCopy(true), () => this.enable());
-                                            return null;
-                                        }
-                                        return result;
-                                    })
-                                    .then(result => {
-                                        if (result === null) {
-                                            return undefined;
-                                        }
-
-                                        const data = (result && result.data) || result;
-
-                                        if (!data) {
-                                            return reject(new Error(__('Unable to copy the resources')));
-                                        }
-
-                                        const failures = _.map(data.failures || [], 'message');
-
-                                        if (!data.succeeded) {
-                                            feedback().warning(__(failures.join(', ')));
-                                        } else if (failures.length) {
-                                            feedback().warning(
-                                                __('Some resources have not been copied: %s', failures.join(', '))
-                                            );
+                            resourceProvider.copyTo(selectedData, destinationClassUri, null, aclTransferMode)
+                                .then(created => {
+                                    if (!created || !created.task || !created.task.id) {
+                                        throw new Error(__('Unable to copy the resources'));
+                                    }
+                                    return taskQueue.pollSingle(created.task.id);
+                                }).then(result => {
+                                    if (result.finished) {
+                                        const report = result.task && result.task.report;
+                                        if (result.task.status === 'failed' || (report && report.type === 'error')) {
+                                            feedback().error((report && report.message) || __('Unable to copy the resources'));
                                         } else {
                                             feedback().success(__('Resources copied'));
                                         }
-
-                                        //backward compatible for jstree
                                         if (actionContext.tree) {
                                             $(actionContext.tree).trigger('refresh.taotree', [destinationClassUri]);
                                         }
-                                        return resolve(destinationClassUri);
-                                    })
-                                    .catch(err => this.trigger('error', err));
-
-                            submitCopy(false);
+                                    } else {
+                                        feedback().info(__('Copying resources has been moved to the background.'));
+                                        if (actionContext.tree) {
+                                            const taskId = result.task.id;
+                                            const refreshOnCompletion = task => {
+                                                if (task.id === taskId && (task.status === 'completed' || task.status === 'failed')) {
+                                                    taskQueue.off('multitaskstatuschange', refreshOnCompletion);
+                                                    taskQueue.off('multitaskadded', refreshOnCompletion);
+                                                    $(actionContext.tree).trigger('refresh.taotree', [destinationClassUri]);
+                                                }
+                                            };
+                                            taskQueue.on('multitaskstatuschange', refreshOnCompletion);
+                                            taskQueue.on('multitaskadded', refreshOnCompletion);
+                                        }
+                                        taskQueue.pollAll();
+                                    }
+                                    return resolve(destinationClassUri);
+                            }).catch(err => this.trigger('error', err));
                         }
                     })
                     .on('error', reject);
