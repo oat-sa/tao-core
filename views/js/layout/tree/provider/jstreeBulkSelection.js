@@ -926,8 +926,25 @@ define([
                 }
             });
             var individualItems = _.filter(items, function (item) { return !covered[item.uri]; });
+            var resourceCount;
 
-            $host.find('.selection-summary-count').text(__('%d resources', items.length));
+            switch (getSectionId()) {
+                case 'manage_items':
+                    resourceCount = items.length === 1 ? __('%d item', items.length) : __('%d items', items.length);
+                    break;
+                case 'manage_tests':
+                    resourceCount = items.length === 1 ? __('%d test', items.length) : __('%d tests', items.length);
+                    break;
+                case 'media_manager':
+                    resourceCount = __('%d media', items.length);
+                    break;
+                default:
+                    resourceCount = items.length === 1 ? __('%d resource', items.length) : __('%d resources', items.length);
+            }
+            $host.find('.selection-summary-count').text(classes.length
+                ? __('%s and %s', resourceCount, classes.length === 1
+                    ? __('%d class', classes.length) : __('%d classes', classes.length))
+                : resourceCount);
             $host.find('.selection-summary-classes-title').text(__('Classes (%d)', classes.length));
             $host.find('.selection-summary-title').text(getIndividualTitle(individualItems.length));
             $host.find('.selection-summary-classes').toggle(classes.length > 0);
