@@ -263,7 +263,7 @@ define([
         function restrictTreeActions(actionContext) {
             var allowedBindings = [
                 'removeNode', 'removeNodes', 'deleteItem', 'deleteItemClass',
-                'duplicateNode', 'copyTo', 'copyClassTo', 'moveTo', 'export'
+                'duplicateNode', 'bulkDuplicate', 'copyTo', 'copyClassTo', 'moveTo', 'export'
             ];
 
             if (!_.size(catalog) || !actionContext || actionContext.tree !== $container[0]) {
