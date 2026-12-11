@@ -65,7 +65,10 @@ class tao_actions_Export extends tao_actions_CommonModule
 
         $bulkInstances = [];
         $bulkParameter = $this->hasRequestParameter('bulkInstances') ? 'bulkInstances' : 'instances';
-        if ($this->hasRequestParameter($bulkParameter) && trim((string)$this->getRequestParameter($bulkParameter)) !== '') {
+        if (
+            $this->hasRequestParameter($bulkParameter)
+            && trim((string)$this->getRequestParameter($bulkParameter)) !== ''
+        ) {
             $bulkInstances = $this->getBulkInstances($bulkParameter);
         }
 
