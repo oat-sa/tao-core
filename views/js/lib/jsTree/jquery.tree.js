@@ -358,11 +358,16 @@ define(['jquery', 'layout/tree/helpers'], function($, helpers) {
 				}
 				// RESELECT PREVIOUSLY SELECTED
 				if(this.settings.selected !== false) {
-					$.each(this.settings.selected, function (i) {
-						if(_this.is_partial_refresh)	_this.select_branch($(_this.settings.selected[i].toString().replace('/','\\/'), _this.container), (_this.settings.rules.multiple !== false) );
-						else							_this.select_branch($(_this.settings.selected[i].toString().replace('/','\\/'), _this.container), (_this.settings.rules.multiple !== false && i > 0) );
-					});
-					this.settings.selected = false;
+					this.isReselecting = true;
+					try {
+						$.each(this.settings.selected, function (i) {
+							if(_this.is_partial_refresh)	_this.select_branch($(_this.settings.selected[i].toString().replace('/','\\/'), _this.container), (_this.settings.rules.multiple !== false) );
+							else							_this.select_branch($(_this.settings.selected[i].toString().replace('/','\\/'), _this.container), (_this.settings.rules.multiple !== false && i > 0) );
+						});
+					} finally {
+						this.isReselecting = false;
+						this.settings.selected = false;
+					}
 				}
 				this.callback("onload", [_this]);
 			},

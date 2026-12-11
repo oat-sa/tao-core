@@ -1250,6 +1250,16 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         tree.select_branch($tree.find('#two'));
         assert.equal(republishes.length, 4, 'a genuine row click still republishes the context');
         assert.equal(wipes, 1, 'a genuine row click still replaces the mounted form');
+
+        // While a JSON refresh is pending, the saved selection remains on
+        // tree.settings.selected. A real click in this window must still
+        // publish its provider context; only callbacks inside reselect() are
+        // suppressed.
+        var pendingRequests = stubDeferredAjax();
+        tree.refresh();
+        assert.ok(pendingRequests.length, 'the refresh request is pending');
+        tree.select_branch($tree.find('#one'));
+        assert.equal(republishes.length, 5, 'a genuine row click during a pending refresh still republishes context');
     });
 
     QUnit.test('move/copy destination reveal is cleared when the tree reload settles', function (assert) {

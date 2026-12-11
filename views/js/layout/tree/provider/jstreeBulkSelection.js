@@ -1115,18 +1115,14 @@ define([
         }
 
         /**
-         * Detects the reselection jquery.tree.js performs while a tree reload
-         * is in flight: the refresh handler saves the previous selection into
-         * settings.selected and the reselect loop consumes it before onload
-         * fires, resetting it to false. A selection callback that still sees
-         * the saved value is therefore reload-driven, while genuine user
-         * clicks always see false.
+         * Detects selection callbacks raised by jquery.tree.js while its
+         * reselect() operation restores the previous selection after a reload.
          *
          * @param {Object} [tree] - the jsTree instance given to onselect
          * @returns {Boolean}
          */
         function isReloadDrivenReselect(tree) {
-            return !!(tree && tree.settings && tree.settings.selected !== false);
+            return !!(tree && tree.isReselecting);
         }
 
         function attach(treeCallbacks, actionManager) {
