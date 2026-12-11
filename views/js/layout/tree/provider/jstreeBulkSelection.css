@@ -87,20 +87,47 @@
     display: none;
 }
 
+.bulk-selection-summary-host .section-header h2 {
+    font-family: 'Source Sans Pro', sans-serif;
+    font-size: 24px;
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: 0;
+    color: #333;
+}
+
 .bulk-selection-summary-host .selection-summary-panel {
     width: 100%;
     max-width: 540px;
+    box-sizing: border-box;
+    padding: 0 30px 24px;
     background: var(--sub-form-background, #f2f1f0);
     border: 1px solid var(--section-border-color, #ddd);
 }
 
 .bulk-selection-summary-host.resource-selection-summary .selection-summary-overview {
-    margin: 0 20px;
+    margin: 0;
     padding: 16px 0;
+    border-bottom: 1px solid var(--section-border-color, #ddd) !important;
+}
+
+.section-container .bulk-selection-summary-host .selection-summary-panel .selection-summary-count {
+    margin: 0;
+    padding: 0;
+    font-family: 'Source Sans Pro', sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 21px;
+    letter-spacing: 0;
+    color: #333;
 }
 
 .bulk-selection-summary-host .list-container {
-    padding: 0 20px 12px;
+    padding: 0 0 20px;
+}
+
+.bulk-selection-summary-host .selection-summary-classes {
+    border-bottom: 1px solid var(--section-border-color, #ddd);
 }
 
 /* Sections size to their content: no empty gap between Classes and
@@ -117,14 +144,27 @@
 /* Top spacing is a padding, not a margin: a collapsed-through top margin
    leaks outside the section and opens a gap between the Classes and
    Individual items list containers. */
-.bulk-selection-summary-host .container-title h6 {
+.bulk-selection-summary-host.resource-selection-summary .list-container .container-title h6 {
     margin: 0 0 6px;
-    padding-top: 10px;
-    font-size: 1.2rem;
+    padding-top: 16px;
+    font-family: 'Source Sans Pro', sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 21px;
+    letter-spacing: 0;
+    color: #333;
+}
+
+.section-container .content-container .bulk-selection-summary-host .selection-summary-panel .selection-summary-folder {
+    margin-left: 0;
 }
 
 .bulk-selection-summary-host.resource-selection-summary .selection-summary-item-label {
     color: inherit;
+}
+
+.bulk-selection-summary-host.resource-selection-summary .resource-list {
+    padding-left: 15px;
 }
 
 .bulk-selection-summary-host.resource-selection-summary .resource-list li {
@@ -133,8 +173,32 @@
 }
 
 .bulk-selection-summary-host.resource-selection-summary .resource-list li a {
+    display: flex;
+    align-items: center;
     min-height: 0;
     padding: 4px 0;
+    white-space: normal;
+}
+
+.bulk-selection-summary-host .resource-list li a > [class*='icon-'] {
+    flex: 0 0 auto;
+    margin-right: 8px;
+}
+
+.bulk-selection-summary-host .selection-summary-item-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.bulk-selection-summary-host .selection-summary-item-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.bulk-selection-summary-host .selection-summary-item-class {
+    font-size: 11px;
+    opacity: 0.6;
 }
 
 .bulk-selection-summary-host.resource-selection-summary .selection-summary-classes .icon-folder {
