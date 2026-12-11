@@ -724,7 +724,7 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
             );
             assert.equal($host.find('.selection-summary-title').text(), 'Individual items (1)');
             assert.ok($host.find('.selection-summary-individual li').text().includes('B1'));
-            assert.equal($host.find('.selection-summary-count').text(), '3 resources');
+            assert.equal($host.find('.selection-summary-count').text(), '3 items and 1 class');
             assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 3, 'actions still receive resources');
 
             select(0, false);
@@ -1043,7 +1043,11 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
             $checkboxes.eq(1).prop('checked', true).trigger('change');
 
             assert.equal($summary.find('h2').text(), 'Your selection');
-            assert.equal($summary.find('.selection-summary-count').text(), '2 resources');
+            assert.equal($summary.find('.selection-summary-count').text(), {
+                manage_items: '2 items',
+                manage_tests: '2 tests',
+                media_manager: '2 media'
+            }[sectionId]);
             assert.equal($summary.find('.selection-summary-title').text(), {
                 manage_items: 'Individual items (2)',
                 manage_tests: 'Individual tests (2)',
