@@ -1246,6 +1246,14 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         tree.select_branch($tree.find('#two'));
         assert.equal(republishes.length, 4, 'a genuine row click still republishes the context');
         assert.equal(wipes, 1, 'a genuine row click still replaces the mounted form');
+
+        // A refresh saves the current selection before its JSON response
+        // arrives. Model that pending state: a real click must still publish
+        // its provider context while only callbacks inside reselect() are
+        // suppressed.
+        tree.settings.selected = ['#two'];
+        tree.select_branch($tree.find('#one'));
+        assert.equal(republishes.length, 5, 'a genuine row click during a pending refresh still republishes context');
     });
 
     QUnit.test('move/copy destination reveal is cleared when the tree reload settles', function (assert) {
@@ -1259,14 +1267,14 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
             updateState: function () {},
             updateContext: function () {},
             getBy: function (id) {
-                return id === 'nav-move' ? {id: 'nav-move', binding: 'moveTo', state: {}} : null;
+                return id === 'nav-copy' ? {id: 'nav-copy', binding: 'copyTo', state: {}} : null;
             }
         };
         $fixture.html(
             '<div class="section-container"><div id="panel-manage_items">' +
                 '<div class="content-container"><div class="content-block">Destination selector</div></div>' +
                 '<div class="tree-action-bar-box"><ul class="tree-action-bar">' +
-                    '<li class="action" id="nav-move" data-action="moveTo" title="Move To"><a>Move To</a></li>' +
+                    '<li class="action" id="nav-copy" data-action="copyTo" title="Copy To"><a>Copy To</a></li>' +
                 '</ul></div>' +
                 '<ul class="tree"><li class="node-class" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
                     '<li class="node-instance" data-uri="one"><a>One</a></li>' +
@@ -1277,6 +1285,7 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         var $tree = $fixture.find('.tree');
         var bulk = createBulkSelection($tree, {sectionId: 'manage_items'});
         bulk.attach(callbacks, actions);
+        var provider = $tree.data('jstreeBulkSelection');
         callbacks.onload();
         $tree.find('li.node-instance > input.bulk-select-checkbox').first().prop('checked', true).trigger('change');
         var $host = $fixture.find('.bulk-selection-summary-host');
@@ -1284,7 +1293,9 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
 
         assert.notOk($host.hasClass('hidden'), 'summary is visible before the destination selector opens');
 
-        $('#nav-move', $fixture).trigger('click');
+        provider.showActionContent();
+        assert.ok($host.hasClass('hidden'), 'the export form override hides the summary before Copy To');
+        $('#nav-copy', $fixture).trigger('click');
         assert.ok($host.hasClass('hidden'), 'the destination selector hides the summary');
         assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'),
             'the destination selector reveals the content block');
