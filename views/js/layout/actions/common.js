@@ -149,7 +149,16 @@ define([
                 }
             }
 
-            section.current().loadContentBlock(this.url, data);
+            section.current().loadContentBlock(this.url, data, function (response, status) {
+                if (status === 'success' || status === 'notmodified') {
+                    return;
+                }
+
+                if (bulkApi && _.isFunction(bulkApi.restoreSelectionSummary)) {
+                    bulkApi.restoreSelectionSummary();
+                }
+                feedback().error(__('Unable to load the export form'));
+            });
         });
 
         /**

@@ -1130,6 +1130,15 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         assert.ok($host.hasClass('hidden'), 'the export form override survives the tree reload');
         assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'),
             'the export form stays revealed after the tree reload');
+
+        provider.restoreSelectionSummary();
+        assert.notOk($host.hasClass('hidden'), 'restoring the summary reveals it');
+        assert.ok($contentBlock.hasClass('bulk-selection-content-hidden'), 'restoring the summary hides the form');
+        assert.equal(
+            $tree.find('input.bulk-select-checkbox:checked').length,
+            1,
+            'restoring the summary preserves selection'
+        );
     });
 
     QUnit.test('a real tree reload preserves the mounted export form through the reload-driven reselection', function (assert) {

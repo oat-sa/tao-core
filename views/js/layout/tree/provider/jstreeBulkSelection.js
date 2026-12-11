@@ -1272,6 +1272,7 @@ define([
                 unselect: unselect,
                 removeSelected: removeFromCatalogByNodes,
                 showActionContent: showActionContent,
+                restoreSelectionSummary: restoreSelectionSummary,
                 afterNodesLoaded: syncDomAndSummary
             });
         }
@@ -1280,6 +1281,12 @@ define([
             actionContentVisible = true;
             getSummaryHost().addClass('hidden');
             getContentBlock().removeClass('bulk-selection-content-hidden');
+        }
+
+        function restoreSelectionSummary() {
+            actionContentVisible = false;
+            tempContentVisible = false;
+            syncRightPanel();
         }
 
         /**
