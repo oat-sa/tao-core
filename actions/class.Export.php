@@ -25,6 +25,8 @@
  *   2013-2018 (update and modification) Open Assessment Technologies SA;
  */
 
+declare(strict_types=1);
+
 use oat\generis\model\OntologyAwareTrait;
 use oat\oatbox\log\LoggerAwareTrait;
 use oat\tao\model\resources\SecureResourceServiceInterface;
@@ -62,8 +64,9 @@ class tao_actions_Export extends tao_actions_CommonModule
         }
 
         $bulkInstances = [];
-        if ($this->hasRequestParameter('instances') && trim((string)$this->getRequestParameter('instances')) !== '') {
-            $bulkInstances = $this->getBulkInstances();
+        $bulkParameter = $this->hasRequestParameter('bulkInstances') ? 'bulkInstances' : 'instances';
+        if ($this->hasRequestParameter($bulkParameter) && trim((string)$this->getRequestParameter($bulkParameter)) !== '') {
+            $bulkInstances = $this->getBulkInstances($bulkParameter);
         }
 
         if (!empty($bulkInstances)) {
@@ -227,9 +230,9 @@ class tao_actions_Export extends tao_actions_CommonModule
      * @return core_kernel_classes_Resource[]
      * @throws common_exception_MissingParameter
      */
-    private function getBulkInstances(): array
+    private function getBulkInstances(string $parameter): array
     {
-        $rawInstances = (string)$this->getRequestParameter('instances');
+        $rawInstances = (string)$this->getRequestParameter($parameter);
         $decoded = json_decode(urldecode($rawInstances));
 
         if (!is_array($decoded)) {

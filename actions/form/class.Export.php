@@ -21,6 +21,8 @@
  *                         (under the project TAO-SUSTAIN & TAO-DEV);
  *
  */
+declare(strict_types=1);
+
 /**
  * This container initialize the export form.
  *
@@ -148,22 +150,26 @@ class tao_actions_form_Export extends tao_helpers_form_FormContainer
             $this->addBulkInstancesElement();
         }
 
+        $hasInstancesElement = false;
         foreach ($this->subForm->getElements() as $element) {
             if ($isBulkMode && $element->getName() === 'instances') {
-                //in bulk mode the selection is read-only and carried by the hidden element
+                $hasInstancesElement = true;
+                $this->addSelectionSummaryElement(false);
                 continue;
             }
             $this->form->addElement($element);
         }
         foreach ($this->subForm->getGroups() as $group) {
             $elements = $group['elements'];
-            if ($isBulkMode) {
-                $elements = array_values(array_diff($elements, ['instances']));
+            if ($isBulkMode && $hasInstancesElement) {
+                $elements = array_map(static function ($name) {
+                    return $name === 'instances' ? 'exportSelectionSummary' : $name;
+                }, $elements);
             }
             $this->form->createGroup($group['title'], $group['title'], $elements, $group['options']);
         }
 
-        if ($isBulkMode) {
+        if ($isBulkMode && !$hasInstancesElement) {
             $this->addSelectionSummaryElement();
         }
     }
@@ -181,7 +187,7 @@ class tao_actions_form_Export extends tao_helpers_form_FormContainer
             }
         }
 
-        $instancesElt = tao_helpers_form_FormFactory::getElement('instances', 'Hidden');
+        $instancesElt = tao_helpers_form_FormFactory::getElement('bulkInstances', 'Hidden');
         $instancesElt->setValue(rawurlencode(json_encode($uris)));
         $this->form->addElement($instancesElt);
 
@@ -197,13 +203,15 @@ class tao_actions_form_Export extends tao_helpers_form_FormContainer
      * Adds a read-only selection summary (classes + individual resources)
      * so the exported content is visible without a checkbox list.
      */
-    private function addSelectionSummaryElement(): void
+    private function addSelectionSummaryElement(bool $createGroup = true): void
     {
         $summaryElt = tao_helpers_form_FormFactory::getElement('exportSelectionSummary', 'Free');
         $summaryElt->setValue($this->buildSelectionSummaryHtml());
         $this->form->addElement($summaryElt);
-        //an empty title would fall back to the group name, keep it invisible instead
-        $this->form->createGroup('exportSelection', ' ', ['exportSelectionSummary']);
+        if ($createGroup) {
+            //an empty title would fall back to the group name, keep it invisible instead
+            $this->form->createGroup('exportSelection', ' ', ['exportSelectionSummary']);
+        }
     }
 
     /**
