@@ -1272,6 +1272,7 @@ define([
          * reload settles, restoring the selection summary.
          */
         function revealActionContent() {
+            actionContentVisible = false;
             tempContentVisible = true;
             getSummaryHost().addClass('hidden');
             getContentBlock().removeClass('bulk-selection-content-hidden');
