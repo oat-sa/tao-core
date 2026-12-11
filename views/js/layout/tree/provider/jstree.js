@@ -34,10 +34,11 @@ define([
     'layout/section',
     'layout/permissions',
     'layout/tree/provider/jstreeInstanceLoadSkip',
+    'layout/tree/provider/jstreeBulkSelection',
     'ui/feedback',
     'uri',
     'jquery.tree'
-], function($, _, __, context, store, Promise, helpers, generisRouter, actionManager, sectionManager, permissionsManager, instanceLoadSkip, feedback, uri){
+], function($, _, __, context, store, Promise, helpers, generisRouter, actionManager, sectionManager, permissionsManager, instanceLoadSkip, jstreeBulkSelectionFactory, feedback, uri){
     'use strict';
 
     var pageRange = 30;
@@ -45,12 +46,36 @@ define([
         more: 'more'
     };
 
+    /**
+     * Bind the provider's own tree events in a dedicated sub-namespace, so a
+     * re-initialization can remove exactly these handlers and keep listeners
+     * registered by other modules (e.g. bulkSelection.attach with
+     * removenode.taotree.jstreeBulk).
+     * @param {jQueryElement} $container - the tree container
+     * @param {Object} events - event name -> handler map
+     */
+    function bindProviderEvents($container, events) {
+        _.forEach(events, function (callback, name) {
+            $container
+                .off(name + '.taotree.provider')
+                .on(name + '.taotree.provider', function () {
+                    callback.apply(this, Array.prototype.slice.call(arguments, 1));
+                });
+        });
+    }
+
     return {
 
         /**
          * Tree provider name
          */
         name : 'jstree',
+
+        /**
+         * Rebind the provider's own events, cleaning previous provider
+         * bindings only (exposed for testing).
+         */
+        bindProviderEvents : bindProviderEvents,
 
         /**
          * The tree factory helps you to instantiate a new tree from the TAO ontology
@@ -74,6 +99,7 @@ define([
         init : function init($container, options){
             var lastOpened;
             var lastSelected;
+            var bulkSelection;
 
             var moreNode = {
                 data : __('More'),
@@ -95,6 +121,17 @@ define([
                 offset          : 0,
                 limit           : pageRange
             });
+            bulkSelection = $container.data('jstreeBulkSelectionProvider');
+            if (bulkSelection && bulkSelection.enabled && _.isFunction(bulkSelection.reset)) {
+                // A re-activated tree section re-runs init on the same container
+                // while the existing jsTree instance is kept. Reuse the same
+                // helper so the retained onselect callback and the checkbox
+                // handling share one selection state, and clear its stale state.
+                bulkSelection.reset(options, serverParams, getTreeData, applyStagedPermissions);
+            } else {
+                bulkSelection = jstreeBulkSelectionFactory($container, options, serverParams, getTreeData, applyStagedPermissions);
+                $container.data('jstreeBulkSelectionProvider', bulkSelection);
+            }
 
             //list of events callbacks to be bound to the tree
             var events = {
@@ -282,7 +319,8 @@ define([
                 },
 
                 //lifecycle callbacks
-                callback: {
+                callback: (function () {
+                    var callbacks = {
 
                     /**
                      * Delete node callback.
@@ -374,7 +412,7 @@ define([
                         //add open/close icon
                         $node.find('a').each(function() {
                             $(this).prepend('<dfn class="open-close">&nbsp</dfn>');
-                        })
+                        });
 
                         return $node;
                     },
@@ -548,7 +586,7 @@ define([
                         */
                         $container
                             .trigger('select.taotree', [nodeContext])
-                            .trigger('change.taotree', [nodeContext]);
+                            .trigger('change.taotree', [bulkSelection.getActionContext(nodeContext)]);
 
                         return false;
                     },
@@ -594,7 +632,14 @@ define([
 
                         $container.trigger('change.taotree');
                     }
-                }
+                };
+
+                    if (bulkSelection.enabled) {
+                        bulkSelection.attach(callbacks, actionManager);
+                    }
+
+                    return callbacks;
+                }())
             };
 
             /**
@@ -604,14 +649,10 @@ define([
             var setUpTree  = function setUpTree(){
                 return new Promise( function (resolve) {
 
-                    //bind events from the definition below
-                    _.forEach(events, function(callback, name){
-                        $container
-                            .off(name + '.taotree')
-                            .on(name + '.taotree', function(){
-                                callback.apply(this, Array.prototype.slice.call(arguments, 1));
-                            });
-                    });
+                    //bind events from the definition below in a dedicated
+                    //sub-namespace so the cleanup only removes the provider's own
+                    //handlers and keeps listeners registered by bulkSelection.attach
+                    bindProviderEvents($container, events);
 
                     //forward some events
                     actionManager.on('refresh', function(node){
@@ -807,6 +848,10 @@ define([
                         if(left - treeData.length > 0){
                             tree.create(moreNode, $parentNode);
                         }
+                        var bulkApi = $container.data('jstreeBulkSelection');
+                        if (bulkApi && _.isFunction(bulkApi.afterNodesLoaded)) {
+                            bulkApi.afterNodesLoaded();
+                        }
                     }
                 });
             }
@@ -885,29 +930,55 @@ define([
             }
 
             /**
+             * Apply a permissions payload: initialize the supported rights first
+             * (only when no rights are known yet), then store the per-resource
+             * ACL entries.
+             * @param {Object} permissions - permissions payload
+             */
+            function applyPermissionsPayload(permissions){
+                if (permissions && permissions.supportedRights &&
+                    permissions.supportedRights.length &&
+                    permissionsManager.getRights().length === 0) {
+
+                    permissionsManager.setSupportedRights(permissions.supportedRights);
+                }
+                if (permissions && permissions.data) {
+                    permissionsManager.addPermissions(permissions.data);
+                }
+            }
+
+            /**
+             * Apply permission data that was staged by getTreeData, e.g. by a
+             * bulk-selection class load, once the consumer accepted the result.
+             * @param {Object} permissionData - permissions payload
+             */
+            function applyStagedPermissions(permissionData){
+                applyPermissionsPayload(permissionData);
+            }
+
+            /**
              * Parse a response from a request to get the tree data
              * and extract the permissions if given
              * @param {Object} response - from a request
+             * @param {Boolean} [deferPermissions] - stage the permission data on
+             *   the returned tree instead of writing it to the shared store, so a
+             *   superseded load cannot overwrite newer rights
              * @returns {Object} the tree data
              */
-            function getTreeData(response){
+            function getTreeData(response, deferPermissions){
                 var treeData = response.tree || response;
-                var currentRights;
 
                 helpers.setTreeLevels(response);
 
                 if(response.permissions){
-                    currentRights = permissionsManager.getRights();
-
-                    if(response.permissions.supportedRights &&
-                        response.permissions.supportedRights.length &&
-                        currentRights.length === 0) {
-
-                        permissionsManager.setSupportedRights(response.permissions.supportedRights);
-
-                    }
-                    if(response.permissions.data){
-                        permissionsManager.addPermissions(response.permissions.data);
+                    if (deferPermissions) {
+                        // Stage the whole payload on the returned tree: neither the
+                        // supported rights nor the ACL entries may reach the shared
+                        // store before the consumer commits the result, otherwise a
+                        // load that ends up superseded leaves partially applied data.
+                        treeData.permissions = response.permissions;
+                    } else {
+                        applyPermissionsPayload(response.permissions);
                     }
                 }
                 return treeData;

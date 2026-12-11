@@ -266,8 +266,13 @@ define([
                 }
                 this.updateState();
 
+                // Capture the context used to dispatch the action: the current
+                // resourceContext may change while the request is in flight,
+                // and the completion event must describe the dispatched action.
+                var dispatchContext = context || resourceContext;
+
                 return Promise
-                    .resolve(binder.exec(action, context || resourceContext))
+                    .resolve(binder.exec(action, dispatchContext))
                     .then(function actionDone(actionData){
                         var events = [action.id, action.binding];
 
@@ -276,7 +281,7 @@ define([
                          * @param {ActionContext} context - the context the action received
                          * @param {Object} [actionData] - the data produced by the action
                          */
-                        self.trigger(events.join(' '), context || resourceContext, actionData);
+                        self.trigger(events.join(' '), dispatchContext, actionData);
                     })
                     .catch( function actionError(err){
                         if(err && err.cancel){

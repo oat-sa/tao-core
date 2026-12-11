@@ -121,16 +121,64 @@
         border: none;
         @include simple-flex-box();
         max-width: 100%;
+
+        .bulk-selection-summary-host {
+            flex: 1;
+            min-height: 0;
+            overflow: auto;
+
+            &.hidden {
+                display: none;
+            }
+        }
+
+        .selection-summary-panel {
+            .selection-summary-count {
+                padding: 16px 20px;
+            }
+
+            // Sections size to their content: the generic data-container
+            // min-height (250px) would leave a large gap after a short list.
+            .list-container,
+            .container-content {
+                min-height: 0;
+            }
+
+            .resource-list li {
+                height: auto;
+                border: 0;
+
+                a {
+                    white-space: normal;
+                }
+            }
+
+            .selection-summary-folder {
+                display: block;
+                margin-left: 20px;
+            }
+        }
+
+        .content-block.bulk-selection-content-hidden {
+            display: none;
+        }
     }
 
     .navi-container + .content-container {
         max-width: calc( 100% - #{$treeSidebar * 1px} );
     }
 
-    .content-block {
+    .content-block,
+    .bulk-selection-summary-host {
         padding: 20px;
         overflow-y: auto;
         @include flex-container(wrap);
+    }
+
+    // Nested form/container rules stay scoped to .content-block: the bulk
+    // selection summary reuses the .data-container/.container-content markup
+    // but must not inherit the content-block sizing (e.g. min-height 250px).
+    .content-block {
         & > .grid-container {
             width : 100%;
         }

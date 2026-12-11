@@ -211,6 +211,54 @@
     .node-instance ins {
         background-image: none;
     }
+    li:has(> a.bulk-selectable) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        margin-right: 0;
+
+        // The subtree wraps to its own line, must shrink below its content
+        // (a long label would otherwise widen the whole column) and must not
+        // add a right margin, so checkbox columns stay aligned across depths.
+        > ul {
+            flex-basis: 100%;
+            min-width: 0;
+            margin-right: 0;
+        }
+    }
+    .node-instance > a.bulk-selectable,
+    .node-class > a.bulk-selectable {
+        display: flex;
+        align-items: center;
+        // A zero flex basis keeps the anchor on the checkbox's line: a
+        // content-sized basis would exceed the row width, wrap the checkbox
+        // to its own line and let a long label overflow instead of shrinking.
+        flex: 1 1 0%;
+        min-width: 0;
+        box-sizing: border-box;
+
+        // The label is a shrinkable flex item so a long label truncates
+        // instead of pushing the checkbox outside the row. The height is
+        // reset as well: `.tree li a, span` fixes it at 20px while themed
+        // anchors carry a taller line-height, which would clip the text.
+        > .bulk-select-label {
+            height: auto;
+            flex: 0 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        &::after {
+            display: none;
+        }
+    }
+    .node-instance > input.bulk-select-checkbox,
+    .node-class > input.bulk-select-checkbox {
+        flex-shrink: 0;
+        margin: 0 4px 0 8px;
+    }
     ul li a.loading ins {
         background-image: url("throbber.gif") !important;
         background-position: 0 0 !important;
