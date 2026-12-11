@@ -47,6 +47,11 @@ define([
         var lastNodeContextStale = false;
         var disabledContentActions = {};
         var multiSelectDisableThreshold = 2;
+        //persistent override: an export form is loaded in the content block
+        var actionContentVisible = false;
+        //temporary override: a move/copy destination selector is loaded in the
+        //content block, cleared as soon as the tree reload settles
+        var tempContentVisible = false;
 
         function getClassMeta($instanceLi) {
             var $classLi = $instanceLi.parent().closest('li.node-class').first();
@@ -214,7 +219,7 @@ define([
                 return;
             }
 
-            if (count > 0) {
+            if (count > 0 && !actionContentVisible && !tempContentVisible) {
                 $host.removeClass('hidden');
                 $contentBlock.addClass('bulk-selection-content-hidden');
             } else {
@@ -258,7 +263,7 @@ define([
         function restrictTreeActions(actionContext) {
             var allowedBindings = [
                 'removeNode', 'removeNodes', 'deleteItem', 'deleteItemClass',
-                'duplicateNode', 'copyTo', 'copyClassTo', 'moveTo'
+                'duplicateNode', 'bulkDuplicate', 'copyTo', 'copyClassTo', 'moveTo', 'export'
             ];
 
             if (!_.size(catalog) || !actionContext || actionContext.tree !== $container[0]) {
@@ -266,9 +271,10 @@ define([
             }
             getSectionPanel().find('.tree-action-bar .action').each(function () {
                 var action = actionManagerRef.getBy(this.id);
-                if (action && !_.includes(allowedBindings, action.binding) &&
-                    !/(^|-)export(-|$)/i.test(action.id)) {
-                    action.state.hidden = true;
+                //export actions keep their legacy load binding on purpose:
+                //preserve every *export* action instead of only item-export
+                if (action && !/(^|-)export(-|$)/i.test(action.id) && !_.includes(allowedBindings, action.binding)) {
+                    return action.state.hidden = true;
                 }
             });
         }
@@ -572,6 +578,7 @@ define([
                 return;
             }
 
+            clearContentReveal();
             label = $.trim($li.children('a').first().attr('title') || $li.children('a').first().text());
             classMeta = getClassMeta($li);
 
@@ -827,6 +834,13 @@ define([
                         delete catalog[itemUri];
                     }
                 });
+                // Drop the content overrides only once the load actually
+                // succeeded: a form opened while the request was pending (e.g.
+                // an export form) must not be wiped by a failed selection, and
+                // the summary must be restored before emitChange() publishes
+                // the context (the contextchange listener keeps the mounted
+                // form only while the summary is visible).
+                clearContentReveal();
                 emitChange(true);
             }).fail(function () {
                 if (version === selectionVersion) {
@@ -846,6 +860,7 @@ define([
 
         function clearSelection() {
             selectionVersion++;
+            clearContentReveal();
             catalog = {};
             if (activeLoad) {
                 // Release the selection lock immediately and stop scheduling
@@ -862,6 +877,7 @@ define([
         }
 
         function unselect(itemUri) {
+            clearContentReveal();
             delete catalog[itemUri];
             syncDom();
             emitChange(true);
@@ -908,9 +924,8 @@ define([
             return __('Individual resources (%d)', count);
         }
 
-        function updateSummary() {
+        function getSelectionSummary() {
             var items = getBulkSelection();
-            var $host = getSummaryHost();
             var covered = {};
             var classes = [];
 
@@ -926,6 +941,20 @@ define([
                 }
             });
             var individualItems = _.filter(items, function (item) { return !covered[item.uri]; });
+
+            return {
+                classes: classes,
+                instances: individualItems,
+                total: items.length
+            };
+        }
+
+        function updateSummary() {
+            var items = getBulkSelection();
+            var $host = getSummaryHost();
+            var selection = getSelectionSummary();
+            var classes = selection.classes;
+            var individualItems = selection.instances;
             var resourceCount;
 
             switch (getSectionId()) {
@@ -1074,14 +1103,32 @@ define([
                 }
             }
             if (changed) {
+                // The deletion removed resources from the current selection:
+                // drop the content overrides so the panel shows the updated
+                // selection summary. A deletion that does not touch the
+                // selection (e.g. an unrelated resource deleted while an
+                // export form is open) keeps the overrides intact.
+                clearContentReveal();
                 syncDom();
                 emitChange();
             }
         }
 
+        /**
+         * Detects selection callbacks raised by jquery.tree.js while its
+         * reselect() operation restores the previous selection after a reload.
+         *
+         * @param {Object} [tree] - the jsTree instance given to onselect
+         * @returns {Boolean}
+         */
+        function isReloadDrivenReselect(tree) {
+            return !!(tree && tree.isReselecting);
+        }
+
         function attach(treeCallbacks, actionManager) {
             var userOnparse = treeCallbacks.onparse;
             var userOnload = treeCallbacks.onload;
+            var userOnselect = treeCallbacks.onselect;
 
             // The tree can be re-initialized on the same container while the
             // underlying jsTree instance is kept. Bind the action manager
@@ -1138,13 +1185,36 @@ define([
                 return $node;
             };
 
+            // A real tree reload reselects the previously selected row BEFORE
+            // the onload callback fires (jquery.tree.js "RESELECT PREVIOUSLY
+            // SELECTED"). While the persistent export-form override is
+            // mounted, that reload-driven reselection must neither republish
+            // the bulk context (change.taotree) nor re-run the row actions:
+            // controller/main.js replaces the mounted form with an empty
+            // container on a multi-selection context change when the
+            // selection summary is hidden by the override. Skipping the
+            // reselect callback keeps the mounted form; a genuine user click
+            // always runs with settings.selected === false and keeps the
+            // full provider behavior.
+            treeCallbacks.onselect = function (node, tree) {
+                if (actionContentVisible && isReloadDrivenReselect(tree)) {
+                    return false;
+                }
+                if (_.isFunction(userOnselect)) {
+                    return userOnselect.apply(this, arguments);
+                }
+            };
+
             treeCallbacks.onload = function (tree) {
                 userOnload.call(this, tree);
                 syncDomAndSummary();
                 initSummary();
                 syncContentActions();
                 // Restore the selection summary once the tree reload settles,
-                // e.g. after a Move To / Copy To action yields the panel.
+                // e.g. after a Move To / Copy To action yields the panel: the
+                // temporary destination-selector reveal no longer applies. The
+                // persistent export-form override is left untouched.
+                tempContentVisible = false;
                 syncRightPanel();
             };
 
@@ -1184,7 +1254,7 @@ define([
                         actionManagerRef.getBy(this.id);
 
                     if (action && _.includes(['moveTo', 'copyTo', 'copyClassTo'], action.binding)) {
-                        showActionContent();
+                        revealActionContent();
                     }
                 });
 
@@ -1197,17 +1267,48 @@ define([
 
             $container.data('jstreeBulkSelection', {
                 getBulkSelection: getBulkSelection,
+                getSelectionSummary: getSelectionSummary,
                 clearSelection: clearSelection,
                 unselect: unselect,
                 removeSelected: removeFromCatalogByNodes,
                 showActionContent: showActionContent,
+                restoreSelectionSummary: restoreSelectionSummary,
                 afterNodesLoaded: syncDomAndSummary
             });
         }
 
         function showActionContent() {
+            actionContentVisible = true;
             getSummaryHost().addClass('hidden');
             getContentBlock().removeClass('bulk-selection-content-hidden');
+        }
+
+        function restoreSelectionSummary() {
+            actionContentVisible = false;
+            tempContentVisible = false;
+            syncRightPanel();
+        }
+
+        /**
+         * Temporarily reveals the content block for a move/copy destination
+         * selector. Unlike the persistent export-form override, this is
+         * cleared by treeCallbacks.onload()/syncRightPanel() once the tree
+         * reload settles, restoring the selection summary.
+         */
+        function revealActionContent() {
+            actionContentVisible = false;
+            tempContentVisible = true;
+            getSummaryHost().addClass('hidden');
+            getContentBlock().removeClass('bulk-selection-content-hidden');
+        }
+
+        /**
+         * Drops both overrides: the next syncRightPanel() call decides what
+         * the right panel shows.
+         */
+        function clearContentReveal() {
+            actionContentVisible = false;
+            tempContentVisible = false;
         }
 
         return {

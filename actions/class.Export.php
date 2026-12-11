@@ -25,6 +25,8 @@
  *   2013-2018 (update and modification) Open Assessment Technologies SA;
  */
 
+declare(strict_types=1);
+
 use oat\generis\model\OntologyAwareTrait;
 use oat\oatbox\log\LoggerAwareTrait;
 use oat\tao\model\resources\SecureResourceServiceInterface;
@@ -59,6 +61,28 @@ class tao_actions_Export extends tao_actions_CommonModule
             && trim($this->getRequestParameter('uri')) !== ''
         ) {
             $formData['instance'] = $this->getResource(tao_helpers_Uri::decode($this->getRequestParameter('uri')));
+        }
+
+        $bulkInstances = [];
+        $bulkParameter = $this->hasRequestParameter('bulkInstances') ? 'bulkInstances' : 'instances';
+        if (
+            $this->hasRequestParameter($bulkParameter)
+            && trim((string)$this->getRequestParameter($bulkParameter)) !== ''
+        ) {
+            $bulkInstances = $this->getBulkInstances($bulkParameter);
+        }
+
+        if (!empty($bulkInstances)) {
+            $formData['items'] = $bulkInstances;
+            $formData['export_mode'] = 'bulk';
+            $formData['instance'] = $formData['instance'] ?? $bulkInstances[0];
+
+            if ($this->hasRequestParameter('selection')) {
+                $selection = json_decode(urldecode((string)$this->getRequestParameter('selection')), true);
+                if (is_array($selection)) {
+                    $formData['export_selection'] = $selection;
+                }
+            }
         }
 
         $formData['id'] = $this->getRequestParameter('id');
@@ -194,6 +218,50 @@ class tao_actions_Export extends tao_actions_CommonModule
     private function getSecureResourceService(): SecureResourceServiceInterface
     {
         return $this->getServiceLocator()->get(SecureResourceServiceInterface::SERVICE_ID);
+    }
+
+    /**
+     * Returns the resources selected in bulk mode, from the `instances`
+     * request parameter (JSON array of encoded URIs, same convention as the
+     * export form submit).
+     *
+     * An empty decoded array yields an empty result instead of an error: the
+     * legacy export form submits `instances=%5B%5D` when it has neither the
+     * bulk hidden input nor `instances_*` checkboxes, and such a submission
+     * must keep going through the legacy filename/resource export path.
+     *
+     * @return core_kernel_classes_Resource[]
+     * @throws common_exception_MissingParameter
+     */
+    private function getBulkInstances(string $parameter): array
+    {
+        $rawInstances = (string)$this->getRequestParameter($parameter);
+        $decoded = json_decode(urldecode($rawInstances));
+
+        if (!is_array($decoded)) {
+            throw new common_exception_MissingParameter('instances');
+        }
+
+        $uris = [];
+        foreach ($decoded as $encodedUri) {
+            $uri = tao_helpers_Uri::decode((string)$encodedUri);
+            if ($uri !== '' && !in_array($uri, $uris, true)) {
+                $uris[] = $uri;
+            }
+        }
+
+        if (empty($uris)) {
+            return [];
+        }
+
+        $this->getSecureResourceService()->validatePermissions($uris, ['READ']);
+
+        $resources = [];
+        foreach ($uris as $uri) {
+            $resources[] = $this->getResource($uri);
+        }
+
+        return $resources;
     }
 
     /**

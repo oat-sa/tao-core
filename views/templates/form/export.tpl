@@ -41,6 +41,8 @@
                 taskCreationData : function getTaskCreationData(){
                     var params = {};
                     var instances = [];
+                    var $bulkInstances = $form.find(':input[name="bulkInstances"]');
+                    var $instanceCheckboxes = $form.find(':checkbox[name^="instances_"]');
 
                     _.forEach($form.serializeArray(), function(param){
                         if(param.name.indexOf('instances_') === 0){
@@ -50,7 +52,11 @@
                         }
                     });
 
-                    params.instances = encodeURIComponent(JSON.stringify(instances));
+                    //bulk export carries the selection in a single hidden input,
+                    //while class/single exports collect the instances_* checkboxes
+                    params.instances = $instanceCheckboxes.length || !$bulkInstances.length
+                        ? encodeURIComponent(JSON.stringify(instances))
+                        : $bulkInstances.val();
                     return params;
                 },
                 taskReportContainer : $container

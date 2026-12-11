@@ -24,6 +24,8 @@
  *               2013-2022 (update and modification) Open Assessment Technologies SA.
  */
 
+declare(strict_types=1);
+
 use oat\oatbox\user\User;
 use oat\oatbox\event\EventManager;
 use oat\generis\model\OntologyRdfs;
@@ -43,6 +45,7 @@ use oat\tao\model\security\SignatureGenerator;
 use oat\tao\model\security\SignatureValidator;
 use oat\tao\model\taskQueue\TaskLogActionTrait;
 use oat\tao\model\controller\SignedFormInstance;
+use oat\tao\model\task\BulkInstanceCopyTask;
 use oat\tao\model\resources\Service\ClassDeleter;
 use oat\tao\model\accessControl\PermissionChecker;
 use tao_helpers_form_FormContainer as FormContainer;
@@ -805,6 +808,132 @@ abstract class tao_actions_RdfController extends tao_actions_CommonModule
             );
         }
 
+        return $this->returnJson(
+            [
+                'success' => false,
+                'errorCode' => 412,
+                'errorMessage' => __('Missing Parameters')
+            ],
+            412
+        );
+    }
+
+    /**
+     * Copy all specified resources to the given destination class
+     *
+     * {
+     *   "destinationClassUri": "http://test.tao",
+     *   "aclMode": "acl.keep.original",
+     *   "ids": [
+     *     {"id": "http://resource1", "signature": "signature1"},
+     *     {"id": "http://resource2", "signature": "signature2"}
+     *   ]
+     * }
+     *
+     * @requiresRight ids WRITE
+     */
+    public function copyAll()
+    {
+        try {
+            $this->validateCsrf();
+        } catch (common_exception_Unauthorized $exception) {
+            $this->response = $this->getPsrResponse()->withStatus(403, __('Unable to process your request'));
+
+            return;
+        }
+
+        if (!$this->hasRequestParameter('ids')) {
+            return $this->returnMissingParametersError();
+        }
+
+        $items = $this->getRequestParameter('ids');
+
+        if (!is_array($items) || empty($items)) {
+            return $this->returnMissingParametersError();
+        }
+
+        $ids = [];
+
+        foreach ($items as $item) {
+            if (!is_array($item) || !isset($item['id'], $item['signature'])) {
+                return $this->returnMissingParametersError();
+            }
+
+            $ids[] = $item['id'];
+        }
+
+        $this->validateInstancesRoot($ids);
+
+        $this->signatureValidator->checkSignatures($items);
+
+        $destinationClassUri = $this->getRequestParameter('destinationClassUri');
+
+        if (!is_string($destinationClassUri) || !common_Utils::isUri($destinationClassUri)) {
+            return $this->returnMissingParametersError();
+        }
+
+        $destinationClass = new core_kernel_classes_Class($destinationClassUri);
+
+        if (!$destinationClass->exists() || !$destinationClass->isClass()) {
+            return $this->returnJsonError(__('Destination class must be a valid class'));
+        }
+
+        if (!$this->hasWriteAccess($destinationClass->getUri())) {
+            return $this->returnJson(
+                [
+                    'success'  => false,
+                    'errorCode' => 401,
+                    'errorMessage' =>  __("Permission denied to write in the selected class")
+                ],
+                401
+            );
+        }
+
+        $aclMode = $this->hasRequestParameter('aclMode')
+            ? (string)$this->getRequestParameter('aclMode')
+            : null;
+
+        // The `confirmed` request parameter is accepted for forward-compatibility
+        // with a later metadata-confirmation step; its semantics are handled in a
+        // separate task.
+
+        try {
+            $task = $this->getQueueDispatcher()->createTask(
+                new BulkInstanceCopyTask(),
+                [
+                    BulkInstanceCopyTask::PARAM_IDS => $ids,
+                    BulkInstanceCopyTask::PARAM_DESTINATION => $destinationClass->getUri(),
+                    BulkInstanceCopyTask::PARAM_ACL_MODE => $aclMode,
+                ],
+                __('Copying resources to "%s"', $destinationClass->getLabel())
+            );
+
+            return $this->returnTaskJson($task);
+        } catch (Throwable $exception) {
+            $this->logError(
+                sprintf(
+                    'Error copying instances to %s: %s',
+                    $destinationClass->getUri(),
+                    $exception->getMessage() . ' - ' . $exception->getTraceAsString()
+                )
+            );
+
+            return $this->returnJson(
+                [
+                    'success'  => false,
+                    'errorCode' => 204,
+                    'errorMessage' =>  __("Unable to copy the resources")
+                ],
+                204
+            );
+        }
+    }
+
+    /**
+     * Return a formatted "missing parameters" error with code 412
+     */
+    private function returnMissingParametersError()
+    {
         return $this->returnJson(
             [
                 'success' => false,

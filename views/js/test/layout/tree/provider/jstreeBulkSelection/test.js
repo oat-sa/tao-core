@@ -1,7 +1,7 @@
 /**
  * Copyright (c) 2026 Open Assessment Technologies SA;
  */
-define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provider/jstree'], function ($, createBulkSelection, jstreeProvider) {
+define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provider/jstree'], function ($, _, _treeLib, createBulkSelection, jstreeProvider) {
     'use strict';
 
     // Restores a stubbed $.ajax when a test finishes, even when the test failed
@@ -251,13 +251,14 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
                 addAction('nav-delete', 'removeNode', false, 'WRITE');
                 addAction('nav-delete-all', 'removeNodes', true, 'WRITE');
                 addAction('item-export', 'load', false, 'READ');
-                addAction('item-export-all', 'load', true, 'READ');
+                addAction('item-export-all', 'export', true, 'READ');
                 addAction('nav-duplicate', 'duplicateNode', false, 'WRITE');
                 addAction('nav-copy', 'copyTo', false, 'READ');
                 addAction('nav-move', 'moveTo', false, 'WRITE');
                 addAction('nav-move-all', 'moveTo', true, 'WRITE');
                 addAction('nav-import', 'loadClass', false);
                 addAction('nav-new', 'subClass', false);
+                addAction('nav-other', 'load', false);
                 permissions.setSupportedRights(['READ', 'WRITE']);
                 permissions.addPermissions(one, ['READ', 'WRITE']);
                 permissions.addPermissions(two, ['READ', 'WRITE']);
@@ -278,8 +279,10 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
                 ['nav-delete', 'item-export', 'nav-duplicate', 'nav-copy', 'nav-move'].forEach(function (id) {
                     assert.notOk(manager.getBy(id).state.hidden, id + ' is available for an allowed resource');
                 });
+                assert.ok(manager.getBy('item-export-all').state.hidden, 'bulk export is hidden for a single selected resource');
                 assert.ok(manager.getBy('nav-import').state.hidden, 'import is hidden during selection');
                 assert.ok(manager.getBy('nav-new').state.hidden, 'new class is hidden during selection');
+                assert.ok(manager.getBy('nav-other').state.hidden, 'unrelated load actions are hidden during selection');
                 assert.strictEqual($navi.children('.section-trees')[0], $trees[0], 'tree container is unchanged');
                 assert.strictEqual($navi.children('.tree-action-bar-box')[0], $bar[0], 'action bar container is unchanged');
 
@@ -290,6 +293,9 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
                 assert.ok(manager.getBy('nav-move').state.hidden, 'ACL denial hides single-resource move');
                 assert.notOk(manager.getBy('item-export').state.hidden, 'allowed export remains visible');
                 assert.notOk(manager.getBy('nav-copy').state.hidden, 'allowed copy remains visible');
+                permissions.addPermissions(one, ['WRITE']);
+                manager.updateContext(bulk.getActionContext());
+                assert.ok(manager.getBy('item-export').state.hidden, 'single-resource export requires READ');
                 permissions.addPermissions(one, ['READ', 'WRITE']);
                 $items.eq(1).prop('checked', true).trigger('change');
                 assert.notOk(manager.getBy('nav-delete-all').state.hidden, 'bulk delete follows the existing action');
@@ -305,7 +311,8 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
                     'multi-resource export stays visible while READ is still allowed');
                 permissions.addPermissions(two, ['WRITE']);
                 manager.updateContext(bulk.getActionContext());
-                assert.ok(manager.getBy('item-export-all').state.hidden, 'revoking READ hides multi-resource export');
+                assert.ok(manager.getBy('item-export').state.hidden, 'ACL denial hides QTI export');
+                assert.ok(manager.getBy('item-export-all').state.hidden, 'bulk export requires READ on every resource');
                 permissions.addPermissions(two, ['READ', 'WRITE']);
                 manager.updateContext(bulk.getActionContext());
                 assert.notOk(manager.getBy('item-export-all').state.hidden,
@@ -1080,6 +1087,394 @@ define(['jquery', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provi
     });
     }
     ['manage_items', 'manage_tests', 'media_manager'].forEach(testSection);
+
+    QUnit.test('export form override survives tree reloads', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block">Export form</div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                    '<li class="node-instance" data-uri="one"><a>One</a></li>' +
+                    '<li class="node-instance" data-uri="two"><a>Two</a></li>' +
+                '</ul></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        var bulk = createBulkSelection($tree, {sectionId: 'manage_items'});
+        bulk.attach(callbacks, actions);
+        // The factory result only exposes lifecycle helpers; the selection
+        // API (showActionContent, ...) lives on the attached provider.
+        var provider = $tree.data('jstreeBulkSelection');
+        callbacks.onload();
+        var $contentBlock = $fixture.find('.content-block');
+
+        $tree.find('li.node-instance > input.bulk-select-checkbox').first().prop('checked', true).trigger('change');
+        var $host = $fixture.find('.bulk-selection-summary-host');
+        assert.notOk($host.hasClass('hidden'), 'summary is visible before the export form opens');
+
+        provider.showActionContent();
+        assert.ok($host.hasClass('hidden'), 'export form hides the summary');
+        assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'), 'export form reveals the content block');
+
+        callbacks.onload();
+        assert.ok($host.hasClass('hidden'), 'the export form override survives the tree reload');
+        assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'),
+            'the export form stays revealed after the tree reload');
+
+        provider.restoreSelectionSummary();
+        assert.notOk($host.hasClass('hidden'), 'restoring the summary reveals it');
+        assert.ok($contentBlock.hasClass('bulk-selection-content-hidden'), 'restoring the summary hides the form');
+        assert.equal(
+            $tree.find('input.bulk-select-checkbox:checked').length,
+            1,
+            'restoring the summary preserves selection'
+        );
+    });
+
+    QUnit.test('a real tree reload preserves the mounted export form through the reload-driven reselection', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var provider = null;
+        var onloads = 0;
+        var republishes = [];
+        var wipes = 0;
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () { onloads++; },
+            // Mimics the jstree provider onselect tail: a row selection
+            // republishes the context through change.taotree.
+            onselect: function (node) {
+                var $node = $(node);
+                var nodeContext = {
+                    id: $node.data('uri'),
+                    classUri: $node.closest('li.node-class').attr('id')
+                };
+                $fixture.find('.tree')
+                    .trigger('select.taotree', [nodeContext])
+                    .trigger('change.taotree', [provider.getActionContext(nodeContext)]);
+            }
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            // Mimics layout/actions.js + controller/main.js: a context change
+            // republishes, and a multi-selection context replaces the content
+            // block with an empty container unless the selection summary is
+            // visible (controller/main.js contextchange guard).
+            updateContext: function (context) {
+                republishes.push(context);
+                if (_.isArray(context) && context.length !== 1 &&
+                    !$fixture.find('.bulk-selection-summary-host:not(.hidden)').length) {
+                    wipes++;
+                    $fixture.find('.content-block').first()
+                        .html('<div class="main-container flex-container-form-main"></div>');
+                }
+            }
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"><div class="export-form">Export form</div></div></div>' +
+                '<div class="tree"><ul>' +
+                    // The li ids must match the data-uris: TAO trees carry the
+                    // encoded URI in the id, and the catalog reconciliation
+                    // compares the decoded id with the data-uri (a mismatch
+                    // would look like a resource moved to another class).
+                    '<li class="node-class open" id="parent" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                        '<li class="node-instance" id="one" data-uri="one"><a>One</a></li>' +
+                        '<li class="node-instance" id="two" data-uri="two"><a>Two</a></li>' +
+                    '</ul></li>' +
+                '</ul></div>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        // The change.taotree route used by the real provider onselect and
+        // layout/actions.js to push a new context.
+        $tree.on('change.taotree.reloadTest', function (e, context) {
+            actions.updateContext(context || {});
+        });
+
+        var bulk = createBulkSelection($tree, {sectionId: 'manage_items'});
+        bulk.attach(callbacks, actions);
+        // The factory result carries getActionContext (used by the jstree
+        // provider onselect), while the mounted API on the tree element
+        // carries showActionContent (used by the export action binder).
+        provider = {
+            getActionContext: bulk.getActionContext,
+            showActionContent: function () {
+                $tree.data('jstreeBulkSelection').showActionContent();
+            }
+        };
+
+        // Build the tree with the REAL jquery.tree engine: the callbacks the
+        // bulk selection wrapped become the jsTree callbacks, so the refresh
+        // below runs the production reselect-before-onload behavior instead of
+        // a stubbed onload call.
+        $tree.tree({
+            ui: {theme_name: false},
+            callback: callbacks
+        });
+        var tree = $.tree.reference($tree);
+        assert.equal(onloads, 1, 'the initial load completed');
+
+        // A genuine row selection: settings.selected is false, the full
+        // onselect behavior runs.
+        tree.select_branch($tree.find('#one'));
+        assert.equal(republishes.length, 1, 'a genuine row selection republishes the context');
+
+        // Two resources checked, then the export form is mounted.
+        $tree.find('li[data-uri="one"] > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+        $tree.find('li[data-uri="two"] > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+        assert.equal(republishes.length, 3, 'the checkbox changes republish the bulk context');
+        assert.equal(wipes, 0, 'the visible summary keeps the mounted form on checkbox changes');
+        provider.showActionContent();
+
+        // A real tree reload: jquery.tree.js reselects the previous row BEFORE
+        // the onload callback fires. With the export override active, that
+        // reselection must not republish the bulk context nor wipe the form.
+        tree.refresh();
+        assert.ok($tree.find('#one > a').first().hasClass('clicked'),
+            'the real reload reselected the previous row (reselect-before-onload path)');
+        assert.equal(onloads, 2, 'the reload completed and fired onload');
+        assert.equal(republishes.length, 3, 'the reload-driven reselection does not republish the bulk context');
+        assert.equal(wipes, 0, 'the mounted export form is not replaced with an empty container');
+        assert.ok($fixture.find('.content-block .export-form').length, 'the export form stays mounted');
+        assert.ok($fixture.find('.bulk-selection-summary-host').hasClass('hidden'),
+            'the export form override survives the reload');
+        assert.notOk($fixture.find('.content-block').hasClass('bulk-selection-content-hidden'),
+            'the content block stays revealed after the reload');
+
+        // A genuine click while the override is active still navigates: the
+        // full onselect runs and the mounted form is replaced by the row load.
+        tree.select_branch($tree.find('#two'));
+        assert.equal(republishes.length, 4, 'a genuine row click still republishes the context');
+        assert.equal(wipes, 1, 'a genuine row click still replaces the mounted form');
+
+        // A refresh saves the current selection before its JSON response
+        // arrives. Model that pending state: a real click must still publish
+        // its provider context while only callbacks inside reselect() are
+        // suppressed.
+        tree.settings.selected = ['#two'];
+        tree.select_branch($tree.find('#one'));
+        assert.equal(republishes.length, 5, 'a genuine row click during a pending refresh still republishes context');
+    });
+
+    QUnit.test('move/copy destination reveal is cleared when the tree reload settles', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            updateState: function () {},
+            updateContext: function () {},
+            getBy: function (id) {
+                return id === 'nav-copy' ? {id: 'nav-copy', binding: 'copyTo', state: {}} : null;
+            }
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block">Destination selector</div></div>' +
+                '<div class="tree-action-bar-box"><ul class="tree-action-bar">' +
+                    '<li class="action" id="nav-copy" data-action="copyTo" title="Copy To"><a>Copy To</a></li>' +
+                '</ul></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                    '<li class="node-instance" data-uri="one"><a>One</a></li>' +
+                    '<li class="node-instance" data-uri="two"><a>Two</a></li>' +
+                '</ul></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        var bulk = createBulkSelection($tree, {sectionId: 'manage_items'});
+        bulk.attach(callbacks, actions);
+        var provider = $tree.data('jstreeBulkSelection');
+        callbacks.onload();
+        $tree.find('li.node-instance > input.bulk-select-checkbox').first().prop('checked', true).trigger('change');
+        var $host = $fixture.find('.bulk-selection-summary-host');
+        var $contentBlock = $fixture.find('.content-block');
+
+        assert.notOk($host.hasClass('hidden'), 'summary is visible before the destination selector opens');
+
+        provider.showActionContent();
+        assert.ok($host.hasClass('hidden'), 'the export form override hides the summary before Copy To');
+        $('#nav-copy', $fixture).trigger('click');
+        assert.ok($host.hasClass('hidden'), 'the destination selector hides the summary');
+        assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'),
+            'the destination selector reveals the content block');
+
+        callbacks.onload();
+        assert.notOk($host.hasClass('hidden'), 'the tree reload restores the selection summary');
+        assert.ok($contentBlock.hasClass('bulk-selection-content-hidden'),
+            'the tree reload hides the destination selector again');
+    });
+
+    QUnit.test('selection changes clear the content override', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block">Export form</div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                    '<li class="node-instance" data-uri="one"><a>One</a></li>' +
+                    '<li class="node-instance" data-uri="two"><a>Two</a></li>' +
+                '</ul></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        var bulk = createBulkSelection($tree, {sectionId: 'manage_items'});
+        bulk.attach(callbacks, actions);
+        // The factory result only exposes lifecycle helpers; the selection
+        // API (showActionContent, unselect, ...) lives on the attached provider.
+        var provider = $tree.data('jstreeBulkSelection');
+        callbacks.onload();
+        var $contentBlock = $fixture.find('.content-block');
+        var $items = $tree.find('li.node-instance > input.bulk-select-checkbox');
+
+        $items.eq(0).prop('checked', true).trigger('change');
+        $items.eq(1).prop('checked', true).trigger('change');
+        var $host = $fixture.find('.bulk-selection-summary-host');
+        provider.showActionContent();
+        assert.ok($host.hasClass('hidden'), 'export form hides the summary');
+
+        // Unselect one of the two resources: the remaining selection keeps
+        // the summary visible, so the assertions really check that unselect
+        // dropped the content override.
+        provider.unselect('one');
+        assert.notOk($host.hasClass('hidden'), 'unselecting a resource restores the summary');
+        assert.ok($contentBlock.hasClass('bulk-selection-content-hidden'), 'unselecting a resource hides the content block');
+
+        $items.eq(0).prop('checked', true).trigger('change');
+        provider.showActionContent();
+        assert.ok($host.hasClass('hidden'), 'export form hides the summary again');
+
+        provider.clearSelection();
+        // With an empty catalog the summary is hidden either way, so re-select
+        // one resource: the summary only comes back if clearSelection dropped
+        // the override.
+        $items.eq(0).prop('checked', true).trigger('change');
+        assert.notOk($host.hasClass('hidden'), 'clearing the selection invalidated the override');
+        assert.ok($contentBlock.hasClass('bulk-selection-content-hidden'),
+            'clearing the selection hides the content block');
+    });
+
+    QUnit.test('a completed class selection keeps a form opened while the request was pending', function (assert) {
+        var done = assert.async();
+        var $fixture = $('#qunit-fixture');
+        var requests = stubDeferredAjax();
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block">Export form</div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent"><a>Parent</a></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        var bulk = createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree'});
+        bulk.attach(callbacks, actions);
+        // The factory result only exposes lifecycle helpers; the selection
+        // API (showActionContent, ...) lives on the attached provider.
+        var provider = $tree.data('jstreeBulkSelection');
+        callbacks.onload();
+        var $contentBlock = $fixture.find('.content-block');
+
+        // Phase 1: the export form opens while the class selection is still
+        // loading; the successful request restores the summary instead of
+        // wiping the mounted form with an empty container.
+        $tree.find('li.node-class > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+        provider.showActionContent();
+        var $host = $fixture.find('.bulk-selection-summary-host');
+        assert.ok($host.hasClass('hidden'), 'the export form hides the summary while the request is pending');
+
+        requests[0].resolve([{type: 'class', data: 'Child', attributes: {'data-uri': 'child'}}]);
+        requests[1].resolve([{
+            type: 'instance', data: 'Two', attributes: {'data-uri': 'two', 'data-signature': 'sig-two'}
+        }]);
+        setTimeout(function () {
+            try {
+                assert.equal(provider.getBulkSelection().length, 1, 'the class selection committed the loaded resource');
+                assert.notOk($host.hasClass('hidden'), 'the completed request restores the summary');
+                assert.ok($contentBlock.hasClass('bulk-selection-content-hidden'),
+                    'the completed request hands the panel back to the summary, keeping the mounted form');
+            } finally {
+                restoreAjax();
+                done();
+            }
+        }, 50);
+    });
+
+    QUnit.test('a failed class selection keeps the override opened during the request', function (assert) {
+        var done = assert.async();
+        var $fixture = $('#qunit-fixture');
+        var requests = stubDeferredAjax();
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block">Export form</div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent"><a>Parent</a></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        var bulk = createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree'});
+        bulk.attach(callbacks, actions);
+        // The factory result only exposes lifecycle helpers; the selection
+        // API (showActionContent, ...) lives on the attached provider.
+        var provider = $tree.data('jstreeBulkSelection');
+        callbacks.onload();
+        var $contentBlock = $fixture.find('.content-block');
+        $tree.find('li.node-class > input.bulk-select-checkbox').prop('checked', true).trigger('change');
+        provider.showActionContent();
+        var $host = $fixture.find('.bulk-selection-summary-host');
+        requests[0].reject();
+        setTimeout(function () {
+            try {
+                assert.equal(provider.getBulkSelection().length, 0, 'the failed request did not commit anything');
+                assert.ok($host.hasClass('hidden'), 'the failed request keeps the export form override');
+                assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'),
+                    'the failed request keeps the content block revealed');
+            } finally {
+                restoreAjax();
+                done();
+            }
+        }, 50);
+    });
 
     QUnit.module('jstree provider event binding');
 
