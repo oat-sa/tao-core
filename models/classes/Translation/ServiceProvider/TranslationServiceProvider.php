@@ -77,7 +77,8 @@ class TranslationServiceProvider implements ContainerServiceProviderInterface
                     service(ResourceTranslationFactory::class),
                     service(LoggerService::SERVICE_ID),
                 ]
-            );
+            )
+            ->public();
 
         $services->set(ResourceTranslatableRepository::class, ResourceTranslatableRepository::class)
             ->args(
