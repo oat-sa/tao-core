@@ -46,6 +46,7 @@ use oat\tao\model\security\SignatureValidator;
 use oat\tao\model\taskQueue\TaskLogActionTrait;
 use oat\tao\model\controller\SignedFormInstance;
 use oat\tao\model\task\BulkInstanceCopyTask;
+use oat\tao\model\resources\Service\BulkMoveAllService;
 use oat\tao\model\resources\Service\ClassDeleter;
 use oat\tao\model\accessControl\PermissionChecker;
 use tao_helpers_form_FormContainer as FormContainer;
@@ -1221,6 +1222,69 @@ abstract class tao_actions_RdfController extends tao_actions_CommonModule
     }
 
     /**
+     * Queue a bulk move for the selected resources.
+     *
+     * @throws common_exception_Error
+     * @throws common_exception_MethodNotAllowed
+     * @requiresRight ids WRITE
+     */
+    public function moveAllAsync()
+    {
+        try {
+            try {
+                $this->validateCsrf();
+            } catch (common_exception_Unauthorized $exception) {
+                $this->response = $this->getPsrResponse()->withStatus(403, __('Unable to process your request'));
+
+                return;
+            }
+
+            if (!$this->hasRequestParameter('ids')) {
+                throw new InvalidArgumentException('Resource ids must be specified.');
+            }
+            $this->validateMoveRequest();
+
+            $task = $this->getBulkMoveAllService()->queue(
+                $this->getRequestParameter('ids'),
+                (string) $this->getRequestParameter('destinationClassUri'),
+                $this->getClassService()->getRootClass()->getUri(),
+                $this->hasRequestParameter('aclMode')
+                    ? (string) $this->getRequestParameter('aclMode')
+                    : null
+            );
+
+            return $this->returnTaskJson($task);
+        } catch (InvalidArgumentException $e) {
+            $this->returnJsonError($e->getMessage());
+        } catch (common_exception_Unauthorized $exception) {
+            $this->returnJson(
+                [
+                    'success' => false,
+                    'errorCode' => 401,
+                    'errorMessage' => __('Permission denied to write in the selected class'),
+                ],
+                401
+            );
+        } catch (Throwable $exception) {
+            $this->logError(
+                sprintf(
+                    'Error queueing resource move: %s - %s',
+                    $exception->getMessage(),
+                    $exception->getTraceAsString()
+                )
+            );
+            $this->returnJson(
+                [
+                    'success' => false,
+                    'errorCode' => 204,
+                    'errorMessage' => __('Unable to move the resources'),
+                ],
+                204
+            );
+        }
+    }
+
+    /**
      * Render the form to translate a Resource instance
      * @return void
      * @throws common_exception_Error
@@ -1866,6 +1930,11 @@ abstract class tao_actions_RdfController extends tao_actions_CommonModule
     private function getQueueDispatcher(): QueueDispatcherInterface
     {
         return $this->getPsrContainer()->get(QueueDispatcherInterface::SERVICE_ID);
+    }
+
+    private function getBulkMoveAllService(): BulkMoveAllService
+    {
+        return $this->getPsrContainer()->get(BulkMoveAllService::class);
     }
 
     private function getResourceTransfer(): ResourceTransferInterface
