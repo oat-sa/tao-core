@@ -1122,7 +1122,11 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         var $host = $fixture.find('.bulk-selection-summary-host');
         assert.notOk($host.hasClass('hidden'), 'summary is visible before the export form opens');
 
-        provider.showActionContent();
+        var staleOwner = provider.showActionContent();
+        var currentOwner = provider.showActionContent();
+        assert.notOk(provider.restoreSelectionSummary(staleOwner), 'a stale request cannot restore the summary');
+        assert.ok($host.hasClass('hidden'), 'the newer action keeps the content block visible');
+        assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'), 'the newer form remains mounted');
         assert.ok($host.hasClass('hidden'), 'export form hides the summary');
         assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'), 'export form reveals the content block');
 
@@ -1131,7 +1135,7 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         assert.notOk($contentBlock.hasClass('bulk-selection-content-hidden'),
             'the export form stays revealed after the tree reload');
 
-        provider.restoreSelectionSummary();
+        provider.restoreSelectionSummary(currentOwner);
         assert.notOk($host.hasClass('hidden'), 'restoring the summary reveals it');
         assert.ok($contentBlock.hasClass('bulk-selection-content-hidden'), 'restoring the summary hides the form');
         assert.equal(

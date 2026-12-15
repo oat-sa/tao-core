@@ -49,6 +49,7 @@ define([
         var multiSelectDisableThreshold = 2;
         //persistent override: an export form is loaded in the content block
         var actionContentVisible = false;
+        var actionContentOwner = 0;
         //temporary override: a move/copy destination selector is loaded in the
         //content block, cleared as soon as the tree reload settles
         var tempContentVisible = false;
@@ -1278,15 +1279,25 @@ define([
         }
 
         function showActionContent() {
+            actionContentOwner++;
             actionContentVisible = true;
             getSummaryHost().addClass('hidden');
             getContentBlock().removeClass('bulk-selection-content-hidden');
+
+            return actionContentOwner;
         }
 
-        function restoreSelectionSummary() {
+        function restoreSelectionSummary(owner) {
+            if (owner !== undefined && owner !== actionContentOwner) {
+                return false;
+            }
+
+            actionContentOwner++;
             actionContentVisible = false;
             tempContentVisible = false;
             syncRightPanel();
+
+            return true;
         }
 
         /**
@@ -1296,6 +1307,7 @@ define([
          * reload settles, restoring the selection summary.
          */
         function revealActionContent() {
+            actionContentOwner++;
             actionContentVisible = false;
             tempContentVisible = true;
             getSummaryHost().addClass('hidden');
@@ -1307,6 +1319,7 @@ define([
          * the right panel shows.
          */
         function clearContentReveal() {
+            actionContentOwner++;
             actionContentVisible = false;
             tempContentVisible = false;
         }
