@@ -232,6 +232,42 @@ class BulkInstanceCopyServiceTest extends TestCase
         $this->assertSame([], $result['failures']);
     }
 
+    public function testCopyAllAsyncUsesClosestSharedClassAcrossMultipleInheritancePaths(): void
+    {
+        $rootClass = $this->createClassMock('rootClassUri');
+        $leftClass = $this->createClassMock('leftClassUri', [$rootClass], ['rootClassUri']);
+        $sharedClass = $this->createClassMock('sharedClassUri', [$rootClass], ['rootClassUri']);
+        $typeA = $this->createClassMock(
+            'typeAUri',
+            [$leftClass, $sharedClass],
+            ['leftClassUri', 'sharedClassUri', 'rootClassUri']
+        );
+        $typeB = $this->createClassMock('typeBUri', [$sharedClass], ['sharedClassUri', 'rootClassUri']);
+        $this->mockAsyncInstances([
+            'selectedA' => [$typeA],
+            'selectedB' => [$typeB],
+        ]);
+
+        $this->resourceTransfer
+            ->expects($this->once())
+            ->method('transfer')
+            ->willReturnCallback(static function (ResourceTransferCommand $command): ResourceTransferResult {
+                if ($command->getFrom() !== 'sharedClassUri') {
+                    throw new RuntimeException('Unexpected source class');
+                }
+                $callback = $command->getOptions()[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK];
+                $callback('selectedA');
+                $callback('selectedB');
+
+                return new ResourceTransferResult('copiedClassUri');
+            });
+
+        $result = $this->sut->copyAllAsync(['selectedA', 'selectedB'], 'destinationClassUri', null);
+
+        $this->assertSame(2, $result['succeeded']);
+        $this->assertSame([], $result['failures']);
+    }
+
     public function testAllFailedStillReportsCounts(): void
     {
         $this->mockInstances(['uri1', 'uri2']);

@@ -159,6 +159,17 @@ class BulkMoveAllServiceTest extends TestCase
         $this->sut->queue($items, 'destination-class', 'root-class', null);
     }
 
+    public function testQueueRejectsSelectionWhenSourceLacksWritePermission(): void
+    {
+        $items = [['id' => 'resource-1', 'signature' => 'signature-1']];
+        $this->configureValidQueueRequest($items, true, false);
+        $this->queueDispatcher->expects($this->never())->method('createTask');
+
+        $this->expectException(common_exception_Unauthorized::class);
+
+        $this->sut->queue($items, 'destination-class', 'root-class', null);
+    }
+
     public function testMoveAllUsesMoveCommandAndReportsPerResourceFailures(): void
     {
         $this->resourceTransfer
@@ -194,7 +205,11 @@ class BulkMoveAllServiceTest extends TestCase
         );
     }
 
-    private function configureValidQueueRequest(array $items, bool $hasWriteAccess = true): void
+    private function configureValidQueueRequest(
+        array $items,
+        bool $hasDestinationWriteAccess = true,
+        bool $hasSourceWriteAccess = true
+    ): void
     {
         $rootClass = $this->createMock(core_kernel_classes_Class::class);
         $destinationClass = $this->createMock(core_kernel_classes_Class::class);
@@ -215,9 +230,10 @@ class BulkMoveAllServiceTest extends TestCase
         $this->ontology->method('getResource')->with('resource-1')->willReturn($resource);
         $this->signatureValidator->expects($this->once())->method('checkSignatures')->with($items);
         $this->permissionChecker
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('hasWriteAccess')
-            ->with('destination-class')
-            ->willReturn($hasWriteAccess);
+            ->willReturnCallback(static fn(string $uri): bool => $uri === 'destination-class'
+                ? $hasDestinationWriteAccess
+                : $hasSourceWriteAccess);
     }
 }

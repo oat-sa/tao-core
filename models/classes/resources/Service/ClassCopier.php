@@ -91,11 +91,13 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
         $class = $this->ontology->getClass($command->getFrom());
         $destinationClass = $this->ontology->getClass($command->getTo());
         $selectedInstanceUris = $command->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS] ?? null;
+        $instanceCopyCallback = $command->getOptions()[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK] ?? null;
         $newClass = $this->doCopy(
             $class,
             $destinationClass,
             $command->keepOriginalAcl(),
-            is_array($selectedInstanceUris) ? array_fill_keys($selectedInstanceUris, true) : null
+            is_array($selectedInstanceUris) ? array_fill_keys($selectedInstanceUris, true) : null,
+            is_callable($instanceCopyCallback) ? $instanceCopyCallback : null
         );
 
         return new ResourceTransferResult($newClass->getUri());
@@ -112,7 +114,8 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
         core_kernel_classes_Class $class,
         core_kernel_classes_Class $destinationClass,
         bool $keepOriginalPermission = true,
-        ?array $selectedInstanceUris = null
+        ?array $selectedInstanceUris = null,
+        ?callable $instanceCopyCallback = null
     ): core_kernel_classes_Class {
         if (in_array($class->getUri(), $this->copiedClasses, true)) {
             return $class;
@@ -154,10 +157,13 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
                     ResourceTransferCommand::TRANSFER_MODE_COPY
                 )
             );
+            if ($instanceCopyCallback !== null && isset($selectedInstanceUris[$instance->getUri()])) {
+                $instanceCopyCallback($instance->getUri());
+            }
         }
 
         foreach ($class->getSubClasses() as $subClass) {
-            $this->doCopy($subClass, $newClass, $keepOriginalPermission, $selectedInstanceUris);
+            $this->doCopy($subClass, $newClass, $keepOriginalPermission, $selectedInstanceUris, $instanceCopyCallback);
         }
 
         $this->classMetadataMapper->remove($newClass->getProperties());
