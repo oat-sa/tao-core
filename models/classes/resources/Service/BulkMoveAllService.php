@@ -164,6 +164,14 @@ class BulkMoveAllService
 
         $this->signatureValidator->checkSignatures($items);
 
+        foreach ($ids as $id) {
+            if (!$this->permissionChecker->hasWriteAccess($id)) {
+                throw new common_exception_Unauthorized(
+                    sprintf('Permission denied to write to resource "%s".', $id)
+                );
+            }
+        }
+
         $destinationClass = $this->ontology->getClass($destinationClassUri);
         if (!$destinationClass->isClass()) {
             throw new InvalidArgumentException('Destination class must be a valid class');

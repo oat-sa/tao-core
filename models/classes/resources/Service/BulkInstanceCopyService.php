@@ -181,7 +181,11 @@ class BulkInstanceCopyService
             return;
         }
 
-        $sourceClass = $this->findCommonSourceClass($instanceIds);
+        try {
+            $sourceClass = $this->findCommonSourceClass($instanceIds);
+        } catch (Throwable) {
+            $sourceClass = null;
+        }
         if ($sourceClass === null) {
             $this->copySelectedInstancesIndividually($instanceIds, $destinationClassUri, $aclMode, $result);
             return;
@@ -287,9 +291,19 @@ class BulkInstanceCopyService
         ?array $selectedInstanceUris,
         array &$result
     ): void {
+        $copiedIds = [];
         try {
             $options = $selectedInstanceUris !== null
-                ? [ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS => $selectedInstanceUris]
+                ? [
+                    ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS => $selectedInstanceUris,
+                    ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK => static function (string $id) use (
+                        &$copiedIds,
+                        &$result
+                    ): void {
+                        $copiedIds[$id] = true;
+                        $result['succeeded']++;
+                    },
+                ]
                 : [];
             $this->resourceTransfer->transfer(new ResourceTransferCommand(
                 $sourceClassUri,
@@ -298,10 +312,14 @@ class BulkInstanceCopyService
                 ResourceTransferCommand::TRANSFER_MODE_COPY,
                 $options
             ));
-            $result['succeeded'] += count($ids);
+            if ($selectedInstanceUris === null) {
+                $result['succeeded'] += count($ids);
+            }
         } catch (Throwable $exception) {
             foreach ($ids as $id) {
-                $this->recordAsyncCopyFailure($id, $destinationClassUri, $exception, $result);
+                if (!isset($copiedIds[$id])) {
+                    $this->recordAsyncCopyFailure($id, $destinationClassUri, $exception, $result);
+                }
             }
         }
     }
@@ -436,15 +454,22 @@ class BulkInstanceCopyService
      */
     private function getClassAndAncestors(\core_kernel_classes_Class $class, array &$visited = []): array
     {
-        $classUri = $class->getUri();
-        if (isset($visited[$classUri])) {
-            return [];
-        }
-        $visited[$classUri] = true;
+        $classes = [];
+        $queue = [$class];
+        while ($queue !== []) {
+            $candidate = array_shift($queue);
+            $classUri = $candidate->getUri();
+            if (isset($visited[$classUri])) {
+                continue;
+            }
+            $visited[$classUri] = true;
+            $classes[] = $candidate;
 
-        $classes = [$class];
-        foreach ($class->getParentClasses() as $parentClass) {
-            $classes = array_merge($classes, $this->getClassAndAncestors($parentClass, $visited));
+            foreach ($candidate->getParentClasses() as $parentClass) {
+                if (!isset($visited[$parentClass->getUri()])) {
+                    $queue[] = $parentClass;
+                }
+            }
         }
 
         return $classes;
