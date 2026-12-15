@@ -29,7 +29,7 @@ class BulkInstanceCopyTask implements Action, ServiceLocatorAwareInterface
     public function __invoke($params): Report
     {
         try {
-            $result = $this->getCopyService()->copyAll(
+            $result = $this->getCopyService()->copyAllAsync(
                 $params[self::PARAM_IDS],
                 $params[self::PARAM_DESTINATION],
                 $params[self::PARAM_ACL_MODE] ?? null

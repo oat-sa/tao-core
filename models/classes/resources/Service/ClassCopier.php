@@ -79,11 +79,24 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
         }
     }
 
+    /**
+     * Copy the source class tree to the destination class.
+     *
+     * When the command includes OPTION_SELECTED_INSTANCE_URIS, only those
+     * instances are copied into their corresponding classes in the new tree.
+     * Without that option, all non-translation instances are copied.
+     */
     public function transfer(ResourceTransferCommand $command): ResourceTransferResult
     {
         $class = $this->ontology->getClass($command->getFrom());
         $destinationClass = $this->ontology->getClass($command->getTo());
-        $newClass = $this->doCopy($class, $destinationClass, $command->keepOriginalAcl());
+        $selectedInstanceUris = $command->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS] ?? null;
+        $newClass = $this->doCopy(
+            $class,
+            $destinationClass,
+            $command->keepOriginalAcl(),
+            is_array($selectedInstanceUris) ? array_fill_keys($selectedInstanceUris, true) : null
+        );
 
         return new ResourceTransferResult($newClass->getUri());
     }
@@ -98,7 +111,8 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
     private function doCopy(
         core_kernel_classes_Class $class,
         core_kernel_classes_Class $destinationClass,
-        bool $keepOriginalPermission = true
+        bool $keepOriginalPermission = true,
+        ?array $selectedInstanceUris = null
     ): core_kernel_classes_Class {
         if (in_array($class->getUri(), $this->copiedClasses, true)) {
             return $class;
@@ -121,7 +135,10 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
         }
 
         foreach ($class->getInstances() as $instance) {
-            if ($this->isTranslationInstance($instance)) {
+            if ($selectedInstanceUris !== null && !isset($selectedInstanceUris[$instance->getUri()])) {
+                continue;
+            }
+            if ($selectedInstanceUris === null && $this->isTranslationInstance($instance)) {
                 continue;
             }
 
@@ -140,7 +157,7 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
         }
 
         foreach ($class->getSubClasses() as $subClass) {
-            $this->doCopy($subClass, $newClass, $keepOriginalPermission);
+            $this->doCopy($subClass, $newClass, $keepOriginalPermission, $selectedInstanceUris);
         }
 
         $this->classMetadataMapper->remove($newClass->getProperties());
