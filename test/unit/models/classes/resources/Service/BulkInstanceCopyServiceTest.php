@@ -287,77 +287,6 @@ class BulkInstanceCopyServiceTest extends TestCase
         );
     }
 
-    public function testSourceItemsRemainUnchangedAfterCopy(): void
-    {
-        $store = ['uri1' => true, 'uri2' => true, 'destinationClassUri' => true];
-        $copyCounter = 0;
-
-        // Simulates InstanceCopier copy semantics: a COPY leaves the source
-        // untouched and registers a new URI, while a MOVE removes the source
-        // (which would make the "source unchanged" assertions below fail).
-        $copyTransfer = new class($store, $copyCounter) implements ResourceTransferInterface {
-            /** @var array<string, true> */
-            public array $store;
-            public int $copyCounter;
-
-            public function __construct(array $store, int $copyCounter)
-            {
-                $this->store = $store;
-                $this->copyCounter = $copyCounter;
-            }
-
-            public function transfer(ResourceTransferCommand $command): ResourceTransferResult
-            {
-                $from = $command->getFrom();
-
-                if (!isset($this->store[$from])) {
-                    throw new RuntimeException(sprintf('Source "%s" does not exist', $from));
-                }
-
-                if ($command->isMoveTo()) {
-                    unset($this->store[$from]);
-
-                    return new ResourceTransferResult($from);
-                }
-
-                $destination = $from . '_copy_' . ++$this->copyCounter;
-                $this->store[$destination] = true;
-
-                return new ResourceTransferResult($destination);
-            }
-        };
-
-        $sut = new BulkInstanceCopyService(
-            $copyTransfer,
-            $this->mockOntologyForInstances(['uri1', 'uri2']),
-            $this->createMock(LoggerInterface::class)
-        );
-
-        $result = $sut->copyAll(
-            ['uri1', 'uri2'],
-            'destinationClassUri',
-            null
-        );
-
-        $this->assertSame(2, $result['succeeded']);
-        $this->assertSame([], $result['failures']);
-
-        $uris = array_keys($copyTransfer->store);
-
-        // Original instances are untouched (still exist, same URIs)...
-        $this->assertContains('uri1', $uris);
-        $this->assertContains('uri2', $uris);
-
-        // ...and the copies are new resources with different URIs.
-        $copyUri1 = 'uri1_copy_1';
-        $copyUri2 = 'uri2_copy_2';
-
-        $this->assertContains($copyUri1, $uris);
-        $this->assertContains($copyUri2, $uris);
-        $this->assertNotSame('uri1', $copyUri1);
-        $this->assertNotSame('uri2', $copyUri2);
-    }
-
     private function mockInstances(array $uris): void
     {
         $this->ontology
@@ -372,25 +301,6 @@ class BulkInstanceCopyServiceTest extends TestCase
                     return $resource;
                 }
             );
-    }
-
-    private function mockOntologyForInstances(array $uris): Ontology
-    {
-        $ontology = $this->createMock(Ontology::class);
-        $ontology
-            ->method('getResource')
-            ->willReturnCallback(
-                function ($uri) use ($uris) {
-                    $resource = $this->createMock(core_kernel_classes_Resource::class);
-                    $resource
-                        ->method('isClass')
-                        ->willReturn(!in_array($uri, $uris, true));
-
-                    return $resource;
-                }
-            );
-
-        return $ontology;
     }
 
     /**

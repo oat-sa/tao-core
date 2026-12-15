@@ -116,6 +116,60 @@ class ClassCopierTest extends TestCase
         $this->ontology
             ->method('getClass')
             ->willReturnOnConsecutiveCalls($sourceClass, $destinationClass);
+        $this->rootClassesListService
+            ->expects($this->once())
+            ->method('list')
+            ->willReturn([$rootClass]);
+
+        $sourceClass->expects($this->once())->method('equals')->with($rootClass)->willReturn(true);
+        $sourceClass->expects($this->once())->method('getInstances')->willReturn([
+            $selectedInstance,
+            $unselectedInstance,
+        ]);
+        $sourceClass->expects($this->once())->method('getSubClasses')->willReturn([]);
+        $destinationClass->expects($this->once())->method('equals')->with($rootClass)->willReturn(true);
+        $destinationClass->expects($this->once())->method('createSubClass')
+            ->with('sourceLabel')->willReturn($newClass);
+        $newClass->expects($this->once())->method('getProperties')->willReturn([$newClassProperty]);
+
+        $this->classMetadataCopier->expects($this->once())->method('copy')->with($sourceClass, $newClass);
+        $this->classMetadataMapper->expects($this->once())->method('remove')->with([$newClassProperty]);
+        $this->instanceCopier->expects($this->once())->method('transfer')->with(new ResourceTransferCommand(
+            'selectedInstanceUri',
+            'newClassUri',
+            ResourceTransferCommand::ACL_KEEP_ORIGINAL,
+            ResourceTransferCommand::TRANSFER_MODE_COPY
+        ));
+
+        $result = $this->sut->transfer(new ResourceTransferCommand(
+            'sourceClassUri',
+            'destinationClassUri',
+            ResourceTransferCommand::ACL_KEEP_ORIGINAL,
+            ResourceTransferCommand::TRANSFER_MODE_COPY,
+            [ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS => ['selectedInstanceUri']]
+        ));
+
+        $this->assertEquals(new ResourceTransferResult('newClassUri'), $result);
+    }
+
+    public function testTransferFiltersSelectedInstancesRecursively(): void
+    {
+        $rootClass = $this->createClass('rootClassUri', 'rootClassLabel');
+        $destinationClass = $this->createClass('destinationClassUri', 'destinationLabel');
+        $sourceClass = $this->createClass('sourceClassUri', 'sourceLabel');
+        $newClass = $this->createClass('newClassUri', 'sourceLabel');
+        $sourceSubClass = $this->createClass('sourceSubClassUri', 'sourceSubLabel');
+        $newSubClass = $this->createClass('newSubClassUri', 'sourceSubLabel');
+        $selectedRootInstance = $this->createInstance('selectedRootInstanceUri', 'selected root item');
+        $unselectedRootInstance = $this->createInstance('unselectedRootInstanceUri', 'unselected root item');
+        $selectedChildInstance = $this->createInstance('selectedChildInstanceUri', 'selected child item');
+        $unselectedChildInstance = $this->createInstance('unselectedChildInstanceUri', 'unselected child item');
+        $newClassProperty = $this->createMock(core_kernel_classes_Property::class);
+        $newSubClassProperty = $this->createMock(core_kernel_classes_Property::class);
+
+        $this->ontology
+            ->method('getClass')
+            ->willReturnOnConsecutiveCalls($sourceClass, $destinationClass);
 
         $this->rootClassesListService
             ->expects($this->once())
@@ -130,8 +184,16 @@ class ClassCopierTest extends TestCase
         $sourceClass
             ->expects($this->once())
             ->method('getInstances')
-            ->willReturn([$selectedInstance, $unselectedInstance]);
+            ->willReturn([$selectedRootInstance, $unselectedRootInstance]);
         $sourceClass
+            ->expects($this->once())
+            ->method('getSubClasses')
+            ->willReturn([$sourceSubClass]);
+        $sourceSubClass
+            ->expects($this->once())
+            ->method('getInstances')
+            ->willReturn([$selectedChildInstance, $unselectedChildInstance]);
+        $sourceSubClass
             ->expects($this->once())
             ->method('getSubClasses')
             ->willReturn([]);
@@ -146,39 +208,58 @@ class ClassCopierTest extends TestCase
             ->method('createSubClass')
             ->with('sourceLabel')
             ->willReturn($newClass);
+        $newClass
+            ->expects($this->once())
+            ->method('createSubClass')
+            ->with('sourceSubLabel')
+            ->willReturn($newSubClass);
 
         $newClass
             ->expects($this->once())
             ->method('getProperties')
             ->willReturn([$newClassProperty]);
+        $newSubClass
+            ->expects($this->once())
+            ->method('getProperties')
+            ->willReturn([$newSubClassProperty]);
 
         $this->classMetadataCopier
-            ->expects($this->once())
-            ->method('copy')
-            ->with($sourceClass, $newClass);
+            ->expects($this->exactly(2))
+            ->method('copy');
         $this->classMetadataMapper
-            ->expects($this->once())
-            ->method('remove')
-            ->with([$newClassProperty]);
+            ->expects($this->exactly(2))
+            ->method('remove');
+        $transferredInstances = [];
         $this->instanceCopier
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('transfer')
-            ->with(new ResourceTransferCommand(
-                'selectedInstanceUri',
-                'newClassUri',
-                ResourceTransferCommand::ACL_KEEP_ORIGINAL,
-                ResourceTransferCommand::TRANSFER_MODE_COPY
-            ));
+            ->willReturnCallback(
+                static function (ResourceTransferCommand $command) use (&$transferredInstances): ResourceTransferResult {
+                    $transferredInstances[] = [$command->getFrom(), $command->getTo()];
+
+                    return new ResourceTransferResult($command->getFrom() . '-copy');
+                }
+            );
 
         $result = $this->sut->transfer(new ResourceTransferCommand(
             'sourceClassUri',
             'destinationClassUri',
             ResourceTransferCommand::ACL_KEEP_ORIGINAL,
             ResourceTransferCommand::TRANSFER_MODE_COPY,
-            [ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS => ['selectedInstanceUri']]
+            [ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS => [
+                'selectedRootInstanceUri',
+                'selectedChildInstanceUri',
+            ]]
         ));
 
         $this->assertEquals(new ResourceTransferResult('newClassUri'), $result);
+        $this->assertSame(
+            [
+                ['selectedRootInstanceUri', 'newClassUri'],
+                ['selectedChildInstanceUri', 'newSubClassUri'],
+            ],
+            $transferredInstances
+        );
     }
 
     public function testCopy(): void
