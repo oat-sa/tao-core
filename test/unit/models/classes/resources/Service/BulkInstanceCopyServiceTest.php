@@ -199,48 +199,37 @@ class BulkInstanceCopyServiceTest extends TestCase
         $this->assertSame([], $result['failures']);
     }
 
-    public function testCopyAllAsyncCopiesItemsThroughSourceClassWhenNoCommonSourceClassExists(): void
+    public function testCopyAllAsyncUsesClosestSharedSourceClassForDifferentSubclasses(): void
     {
         $rootClass = $this->createClassMock('rootClassUri');
         $sourceClass1 = $this->createClassMock('sourceClass1Uri', [$rootClass], ['rootClassUri']);
         $sourceClass2 = $this->createClassMock('sourceClass2Uri', [$rootClass], ['rootClassUri']);
-        $destinationClass = $this->createClassMock('destinationClassUri', [$rootClass], ['rootClassUri']);
 
         $this->mockAsyncInstances([
             'selected1' => [$sourceClass1],
             'selected2' => [$sourceClass2],
         ]);
-        $this->ontology
-            ->method('getClass')
-            ->with('destinationClassUri')
-            ->willReturn($destinationClass);
 
-        $commands = [];
         $this->resourceTransfer
-            ->expects($this->exactly(2))
+            ->expects($this->once())
             ->method('transfer')
-            ->willReturnCallback(function (ResourceTransferCommand $command) use (&$commands): ResourceTransferResult {
-                $commands[] = $command;
+            ->with($this->callback(function (ResourceTransferCommand $command): bool {
+                $this->assertSame('rootClassUri', $command->getFrom());
+                $this->assertSame(
+                    ['selected1', 'selected2'],
+                    $command->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS]
+                );
 
-                return new ResourceTransferResult($command->getFrom() . '-copy');
-            });
+                return true;
+            }))
+            ->willReturn(new ResourceTransferResult('copiedClassUri'));
 
         $result = $this->sut->copyAllAsync(['selected1', 'selected2'], 'destinationClassUri', null);
 
+        $this->assertSame(2, $result['processed']);
         $this->assertSame(2, $result['succeeded']);
-        $this->assertCount(2, $commands);
-        $this->assertSame(['rootClassUri', 'rootClassUri'], array_map(
-            static fn(ResourceTransferCommand $command): string => $command->getFrom(),
-            $commands
-        ));
-        $this->assertSame(
-            [['selected1'], ['selected2']],
-            array_map(
-                static fn(ResourceTransferCommand $command): array =>
-                $command->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS],
-                $commands
-            )
-        );
+        $this->assertSame(0, $result['failed']);
+        $this->assertSame([], $result['failures']);
     }
 
     public function testAllFailedStillReportsCounts(): void
