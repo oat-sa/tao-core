@@ -300,6 +300,10 @@ class BulkInstanceCopyService
                         &$copiedIds,
                         &$result
                     ): void {
+                        if (isset($copiedIds[$id])) {
+                            return;
+                        }
+
                         $copiedIds[$id] = true;
                         $result['succeeded']++;
                     },
