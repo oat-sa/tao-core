@@ -23,6 +23,7 @@ declare(strict_types=1);
 namespace oat\tao\test\unit\model\resources\Service;
 
 use core_kernel_classes_Resource;
+use core_kernel_classes_Class;
 use oat\generis\model\data\Ontology;
 use oat\tao\model\resources\Command\ResourceTransferCommand;
 use oat\tao\model\resources\Contract\ResourceTransferInterface;
@@ -164,6 +165,81 @@ class BulkInstanceCopyServiceTest extends TestCase
                 ],
             ],
             $result
+        );
+    }
+
+    public function testCopyAllAsyncPreservesClassTreeForPartialSelection(): void
+    {
+        $sourceClass = $this->createClassMock('sourceClassUri');
+        $this->mockAsyncInstances([
+            'selected1' => [$sourceClass],
+            'selected2' => [$sourceClass],
+        ]);
+
+        $this->resourceTransfer
+            ->expects($this->once())
+            ->method('transfer')
+            ->with($this->callback(function (ResourceTransferCommand $command): bool {
+                $this->assertSame('sourceClassUri', $command->getFrom());
+                $this->assertSame('destinationClassUri', $command->getTo());
+                $this->assertSame(
+                    ['selected1', 'selected2'],
+                    $command->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS]
+                );
+
+                return true;
+            }))
+            ->willReturn(new ResourceTransferResult('copiedClassUri'));
+
+        $result = $this->sut->copyAllAsync(['selected1', 'selected2'], 'destinationClassUri', null);
+
+        $this->assertSame(2, $result['processed']);
+        $this->assertSame(2, $result['succeeded']);
+        $this->assertSame(0, $result['failed']);
+        $this->assertSame([], $result['failures']);
+    }
+
+    public function testCopyAllAsyncCopiesItemsThroughSourceClassWhenNoCommonSourceClassExists(): void
+    {
+        $rootClass = $this->createClassMock('rootClassUri');
+        $sourceClass1 = $this->createClassMock('sourceClass1Uri', [$rootClass], ['rootClassUri']);
+        $sourceClass2 = $this->createClassMock('sourceClass2Uri', [$rootClass], ['rootClassUri']);
+        $destinationClass = $this->createClassMock('destinationClassUri', [$rootClass], ['rootClassUri']);
+
+        $this->mockAsyncInstances([
+            'selected1' => [$sourceClass1],
+            'selected2' => [$sourceClass2],
+        ]);
+        $this->ontology
+            ->method('getClass')
+            ->with('destinationClassUri')
+            ->willReturn($destinationClass);
+
+        $commands = [];
+        $this->resourceTransfer
+            ->expects($this->exactly(2))
+            ->method('transfer')
+            ->willReturnCallback(function (ResourceTransferCommand $command) use (&$commands): ResourceTransferResult {
+                $commands[] = $command;
+
+                return new ResourceTransferResult($command->getFrom() . '-copy');
+            });
+
+        $result = $this->sut->copyAllAsync(['selected1', 'selected2'], 'destinationClassUri', null);
+
+        $this->assertSame(2, $result['succeeded']);
+        $this->assertCount(2, $commands);
+        $this->assertSame(['rootClassUri', 'rootClassUri'], array_map(
+            static fn (ResourceTransferCommand $command): string => $command->getFrom(),
+            $commands
+        ));
+        $this->assertSame(
+            [['selected1'], ['selected2']],
+            array_map(
+                static fn (ResourceTransferCommand $command): array =>
+                    $command->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS],
+                $commands
+            )
         );
     }
 
@@ -315,5 +391,40 @@ class BulkInstanceCopyServiceTest extends TestCase
             );
 
         return $ontology;
+    }
+
+    /**
+     * @param array<string, core_kernel_classes_Class[]> $typesByUri
+     */
+    private function mockAsyncInstances(array $typesByUri): void
+    {
+        $this->ontology
+            ->method('getResource')
+            ->willReturnCallback(function (string $uri) use ($typesByUri): core_kernel_classes_Resource {
+                $resource = $this->createMock(core_kernel_classes_Resource::class);
+                $resource->method('isClass')->willReturn(false);
+                $resource->method('getTypes')->willReturn($typesByUri[$uri] ?? []);
+
+                return $resource;
+            });
+    }
+
+    /**
+     * @param core_kernel_classes_Class[] $parents
+     * @param string[] $ancestorUris
+     */
+    private function createClassMock(string $uri, array $parents = [], array $ancestorUris = []): core_kernel_classes_Class
+    {
+        $class = $this->createMock(core_kernel_classes_Class::class);
+        $class->method('getUri')->willReturn($uri);
+        $class->method('getParentClasses')->willReturn($parents);
+        $class->method('equals')->willReturnCallback(
+            static fn (core_kernel_classes_Class $other): bool => $other->getUri() === $uri
+        );
+        $class->method('isSubClassOf')->willReturnCallback(
+            static fn (core_kernel_classes_Class $parent): bool => in_array($parent->getUri(), $ancestorUris, true)
+        );
+
+        return $class;
     }
 }

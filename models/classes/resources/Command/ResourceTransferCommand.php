@@ -31,6 +31,7 @@ class ResourceTransferCommand
     public const TRANSFER_MODE_COPY = 'copy';
     public const TRANSFER_MODE_MOVE = 'move';
     public const OPTION_INCREMENT_LABEL = 'option.incrementLabel';
+    public const OPTION_SELECTED_INSTANCE_URIS = 'option.selectedInstanceUris';
     private const ACL_OPTIONS = [
         self::ACL_KEEP_ORIGINAL,
         self::ACL_USE_DESTINATION,

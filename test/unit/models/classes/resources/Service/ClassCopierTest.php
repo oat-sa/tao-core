@@ -103,6 +103,84 @@ class ClassCopierTest extends TestCase
         );
     }
 
+    public function testTransferCopiesOnlySelectedInstances(): void
+    {
+        $rootClass = $this->createClass('rootClassUri', 'rootClassLabel');
+        $destinationClass = $this->createClass('destinationClassUri', 'destinationLabel');
+        $sourceClass = $this->createClass('sourceClassUri', 'sourceLabel');
+        $newClass = $this->createClass('newClassUri', 'sourceLabel');
+        $selectedInstance = $this->createInstance('selectedInstanceUri', 'selected');
+        $unselectedInstance = $this->createInstance('unselectedInstanceUri', 'unselected');
+        $newClassProperty = $this->createMock(core_kernel_classes_Property::class);
+
+        $this->ontology
+            ->method('getClass')
+            ->willReturnOnConsecutiveCalls($sourceClass, $destinationClass);
+
+        $this->rootClassesListService
+            ->expects($this->once())
+            ->method('list')
+            ->willReturn([$rootClass]);
+
+        $sourceClass
+            ->expects($this->once())
+            ->method('equals')
+            ->with($rootClass)
+            ->willReturn(true);
+        $sourceClass
+            ->expects($this->once())
+            ->method('getInstances')
+            ->willReturn([$selectedInstance, $unselectedInstance]);
+        $sourceClass
+            ->expects($this->once())
+            ->method('getSubClasses')
+            ->willReturn([]);
+
+        $destinationClass
+            ->expects($this->once())
+            ->method('equals')
+            ->with($rootClass)
+            ->willReturn(true);
+        $destinationClass
+            ->expects($this->once())
+            ->method('createSubClass')
+            ->with('sourceLabel')
+            ->willReturn($newClass);
+
+        $newClass
+            ->expects($this->once())
+            ->method('getProperties')
+            ->willReturn([$newClassProperty]);
+
+        $this->classMetadataCopier
+            ->expects($this->once())
+            ->method('copy')
+            ->with($sourceClass, $newClass);
+        $this->classMetadataMapper
+            ->expects($this->once())
+            ->method('remove')
+            ->with([$newClassProperty]);
+        $this->instanceCopier
+            ->expects($this->once())
+            ->method('transfer')
+            ->with(new ResourceTransferCommand(
+                'selectedInstanceUri',
+                'newClassUri',
+                ResourceTransferCommand::ACL_KEEP_ORIGINAL,
+                ResourceTransferCommand::TRANSFER_MODE_COPY
+            ));
+
+        $result = $this->sut->transfer(new ResourceTransferCommand(
+            'sourceClassUri',
+            'destinationClassUri',
+            ResourceTransferCommand::ACL_KEEP_ORIGINAL,
+            ResourceTransferCommand::TRANSFER_MODE_COPY,
+            [ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS => ['selectedInstanceUri']]
+        ));
+
+        $this->assertEquals(new ResourceTransferResult('newClassUri'), $result);
+    }
+
     public function testCopy(): void
     {
         $destinationClass = $this->createClass('destinationClassUri', 'classLabel');
