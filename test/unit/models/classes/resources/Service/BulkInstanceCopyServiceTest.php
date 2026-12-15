@@ -230,14 +230,14 @@ class BulkInstanceCopyServiceTest extends TestCase
         $this->assertSame(2, $result['succeeded']);
         $this->assertCount(2, $commands);
         $this->assertSame(['rootClassUri', 'rootClassUri'], array_map(
-            static fn (ResourceTransferCommand $command): string => $command->getFrom(),
+            static fn(ResourceTransferCommand $command): string => $command->getFrom(),
             $commands
         ));
         $this->assertSame(
             [['selected1'], ['selected2']],
             array_map(
-                static fn (ResourceTransferCommand $command): array =>
-                    $command->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS],
+                static fn(ResourceTransferCommand $command): array =>
+                $command->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS],
                 $commands
             )
         );
@@ -295,7 +295,7 @@ class BulkInstanceCopyServiceTest extends TestCase
         // Simulates InstanceCopier copy semantics: a COPY leaves the source
         // untouched and registers a new URI, while a MOVE removes the source
         // (which would make the "source unchanged" assertions below fail).
-        $copyTransfer = new class ($store, $copyCounter) implements ResourceTransferInterface {
+        $copyTransfer = new class($store, $copyCounter) implements ResourceTransferInterface {
             /** @var array<string, true> */
             public array $store;
             public int $copyCounter;
@@ -413,16 +413,19 @@ class BulkInstanceCopyServiceTest extends TestCase
      * @param core_kernel_classes_Class[] $parents
      * @param string[] $ancestorUris
      */
-    private function createClassMock(string $uri, array $parents = [], array $ancestorUris = []): core_kernel_classes_Class
-    {
+    private function createClassMock(
+        string $uri,
+        array $parents = [],
+        array $ancestorUris = []
+    ): core_kernel_classes_Class {
         $class = $this->createMock(core_kernel_classes_Class::class);
         $class->method('getUri')->willReturn($uri);
         $class->method('getParentClasses')->willReturn($parents);
         $class->method('equals')->willReturnCallback(
-            static fn (core_kernel_classes_Class $other): bool => $other->getUri() === $uri
+            static fn(core_kernel_classes_Class $other): bool => $other->getUri() === $uri
         );
         $class->method('isSubClassOf')->willReturnCallback(
-            static fn (core_kernel_classes_Class $parent): bool => in_array($parent->getUri(), $ancestorUris, true)
+            static fn(core_kernel_classes_Class $parent): bool => in_array($parent->getUri(), $ancestorUris, true)
         );
 
         return $class;
