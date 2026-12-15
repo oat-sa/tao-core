@@ -144,9 +144,8 @@ define([
                 if (_.isFunction(bulkApi.getSelectionSummary)) {
                     data.selection = encodeURIComponent(JSON.stringify(bulkApi.getSelectionSummary()));
                 }
-                if (_.isFunction(bulkApi.showActionContent)) {
-                    bulkApi.showActionContent();
-                }
+                var actionContentOwner = _.isFunction(bulkApi.showActionContent) ?
+                    bulkApi.showActionContent() : undefined;
             }
 
             section.current().loadContentBlock(this.url, data, function (response, status) {
@@ -155,7 +154,7 @@ define([
                 }
 
                 if (bulkApi && _.isFunction(bulkApi.restoreSelectionSummary)) {
-                    bulkApi.restoreSelectionSummary();
+                    bulkApi.restoreSelectionSummary(actionContentOwner);
                 }
                 feedback().error(__('Unable to load the export form'));
             });
