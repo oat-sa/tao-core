@@ -209,8 +209,7 @@ class BulkMoveAllServiceTest extends TestCase
         array $items,
         bool $hasDestinationWriteAccess = true,
         bool $hasSourceWriteAccess = true
-    ): void
-    {
+    ): void {
         $rootClass = $this->createMock(core_kernel_classes_Class::class);
         $destinationClass = $this->createMock(core_kernel_classes_Class::class);
         $resource = $this->createMock(core_kernel_classes_Resource::class);
