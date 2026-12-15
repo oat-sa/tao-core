@@ -234,7 +234,9 @@ class ClassCopierTest extends TestCase
             ->expects($this->exactly(2))
             ->method('transfer')
             ->willReturnCallback(
-                static function (ResourceTransferCommand $command) use (&$transferredInstances): ResourceTransferResult {
+                static function (
+                    ResourceTransferCommand $command
+                ) use (&$transferredInstances): ResourceTransferResult {
                     $transferredInstances[] = [$command->getFrom(), $command->getTo()];
 
                     return new ResourceTransferResult($command->getFrom() . '-copy');
@@ -309,7 +311,7 @@ class ClassCopierTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage(
             'Selected class (classUri) and destination class (destinationClassUri) ' .
-            'must be in the same root class (rootClassUri).'
+                'must be in the same root class (rootClassUri).'
         );
 
         $this->sut->copy($class, $destinationClass);
