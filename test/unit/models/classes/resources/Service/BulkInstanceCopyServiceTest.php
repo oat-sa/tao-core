@@ -228,6 +228,39 @@ class BulkInstanceCopyServiceTest extends TestCase
         $this->assertSame([], $result['failures']);
     }
 
+    public function testCopyAllAsyncReportsPartialGroupCopyAccurately(): void
+    {
+        $sourceClass = $this->createClassMock('sourceClassUri');
+        $this->mockAsyncInstances([
+            'selected1' => [$sourceClass],
+            'selected2' => [$sourceClass],
+        ]);
+
+        $this->resourceTransfer
+            ->expects($this->once())
+            ->method('transfer')
+            ->willReturnCallback(static function (ResourceTransferCommand $command): ResourceTransferResult {
+                $callback = $command->getOptions()[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK];
+                $callback('selected1');
+
+                throw new RuntimeException('transfer failed after partial copy');
+            });
+
+        $this->logger
+            ->expects($this->once())
+            ->method('error');
+
+        $result = $this->sut->copyAllAsync(['selected1', 'selected2'], 'destinationClassUri', null);
+
+        $this->assertSame(2, $result['processed']);
+        $this->assertSame(1, $result['succeeded']);
+        $this->assertSame(1, $result['failed']);
+        $this->assertSame(
+            [['id' => 'selected2', 'message' => 'transfer failed after partial copy']],
+            $result['failures']
+        );
+    }
+
     public function testCopyAllAsyncUsesClosestSharedSourceClassForDifferentSubclasses(): void
     {
         $rootClass = $this->createClassMock('rootClassUri');
