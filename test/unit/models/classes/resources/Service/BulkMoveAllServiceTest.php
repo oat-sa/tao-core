@@ -229,7 +229,7 @@ class BulkMoveAllServiceTest extends TestCase
         $this->ontology->method('getResource')->with('resource-1')->willReturn($resource);
         $this->signatureValidator->expects($this->once())->method('checkSignatures')->with($items);
         $this->permissionChecker
-            ->expects($this->exactly(2))
+            ->expects($this->exactly($hasSourceWriteAccess ? 2 : 1))
             ->method('hasWriteAccess')
             ->willReturnCallback(static fn(string $uri): bool => $uri === 'destination-class'
                 ? $hasDestinationWriteAccess

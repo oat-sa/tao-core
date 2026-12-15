@@ -189,7 +189,13 @@ class BulkInstanceCopyServiceTest extends TestCase
 
                 return true;
             }))
-            ->willReturn(new ResourceTransferResult('copiedClassUri'));
+            ->willReturnCallback(static function (ResourceTransferCommand $command): ResourceTransferResult {
+                $callback = $command->getOptions()[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK];
+                $callback('selected1');
+                $callback('selected2');
+
+                return new ResourceTransferResult('copiedClassUri');
+            });
 
         $result = $this->sut->copyAllAsync(['selected1', 'selected2'], 'destinationClassUri', null);
 
@@ -222,7 +228,13 @@ class BulkInstanceCopyServiceTest extends TestCase
 
                 return true;
             }))
-            ->willReturn(new ResourceTransferResult('copiedClassUri'));
+            ->willReturnCallback(static function (ResourceTransferCommand $command): ResourceTransferResult {
+                $callback = $command->getOptions()[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK];
+                $callback('selected1');
+                $callback('selected2');
+
+                return new ResourceTransferResult('copiedClassUri');
+            });
 
         $result = $this->sut->copyAllAsync(['selected1', 'selected2'], 'destinationClassUri', null);
 
