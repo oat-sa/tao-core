@@ -215,6 +215,7 @@ define([
             var count = _.size(catalog);
             var $host = getSummaryHost();
             var $contentBlock = getContentBlock();
+            var $treeActionBar = getSectionPanel().find('.tree-action-bar');
 
             if (!$host.length) {
                 return;
@@ -223,9 +224,11 @@ define([
             if (count > 0 && !actionContentVisible && !tempContentVisible) {
                 $host.removeClass('hidden');
                 $contentBlock.addClass('bulk-selection-content-hidden');
+                $treeActionBar.addClass('bulk-selection-actions-hidden');
             } else {
                 $host.addClass('hidden');
                 $contentBlock.removeClass('bulk-selection-content-hidden');
+                $treeActionBar.removeClass('bulk-selection-actions-hidden');
             }
         }
 
@@ -281,6 +284,9 @@ define([
         }
 
         function emitChange(userDriven) {
+            if (actionManagerRef && _.isEmpty(catalog)) {
+                actionManagerRef.updateContext({});
+            }
             if ($clearControl) {
                 $clearControl.prop('hidden', _.isEmpty(catalog));
             }
@@ -358,9 +364,12 @@ define([
                 // Include the node label: a bare "Select resource" name is not
                 // distinguishable when tabbing through the tree (WCAG 2.1).
                 $checkbox = $('<input type="checkbox" class="bulk-select-checkbox"/>')
-                    .attr('aria-label', __('Select resource %s', getNodeLabel($li) || __('resource')));
+                    .attr('aria-label', __('Select resource %s', getNodeLabel($li) || __('resource')))
+                    .attr('tabindex', '-1');
                 $anchor.after($checkbox);
             }
+
+            $checkbox.attr('tabindex', '-1');
 
             return $checkbox;
         }
@@ -828,6 +837,18 @@ define([
                 });
                 _.assign(classParents, result.parents);
                 _.assign(classLabels, result.labels);
+                if (selected && result.memberships[classUri].length) {
+                    catalog[classUri] = {
+                        id: classUri,
+                        uri: classUri,
+                        signature: $class.data('signature'),
+                        rootClassUri: options.rootClassUri,
+                        label: classLabel,
+                        type: 'class',
+                        classUri: classParents[classUri],
+                        classLabel: classLabels[classParents[classUri]] || ''
+                    };
+                }
                 _.forEach(result.memberships[classUri], function (itemUri) {
                     if (selected) {
                         catalog[itemUri] = result.resources[itemUri];
@@ -884,24 +905,29 @@ define([
             emitChange(true);
         }
 
-        function updateSummaryList(list, items) {
+        function updateSummaryList(list, items, isClass) {
             if (!list || !list.is('rendered')) {
                 return;
             }
-            list.setNodes([]);
+            list.setNodes({});
             list.update({nodes: items, total: items.length});
             list.getElement().find('li').each(function (index) {
                 var $anchor = $(this).children('a');
                 var $icon = $anchor.children('span').first();
                 var $text = $('<span class="selection-summary-item-text"></span>');
                 $text.append($('<span class="selection-summary-item-label"></span>').text(items[index].label));
-                if (items[index].classLabel) {
+                if (!isClass && items[index].classLabel) {
                     $text.append(
                         $('<span class="selection-summary-item-class selection-summary-folder"></span>')
                             .text(items[index].classLabel)
                     );
                 }
                 $anchor.empty().append($icon, $text);
+                if (isClass) {
+                    var count = (classMembers[items[index].uri] || []).length;
+                    $anchor.append($('<span class="selection-summary-class-count"></span>')
+                        .text(count === 1 ? __('%d item', count) : __('%d items', count)));
+                }
             });
         }
 
@@ -926,13 +952,31 @@ define([
         }
 
         function getSelectionSummary() {
-            var items = getBulkSelection();
+            var items = _.filter(getBulkSelection(), {type: 'instance'});
             var covered = {};
-            var classes = [];
+            var classes = _.filter(getBulkSelection(), {type: 'class'});
+
+            _.forEach(classes, function (selectedClass) {
+                _.forEach(classMembers[selectedClass.id] || [], function (itemUri) {
+                    covered[itemUri] = true;
+                });
+                _.forEach(classParents, function (parentUri, childUri) {
+                    if (isInClass(childUri, selectedClass.id)) {
+                        _.forEach(classMembers[childUri] || [], function (itemUri) {
+                            covered[itemUri] = true;
+                        });
+                    }
+                });
+            });
 
             _.forEach(classMembers, function (members, classUri) {
                 if (completeClassMembers[classUri] && members.length &&
                     _.every(members, function (itemUri) { return !!catalog[itemUri]; })) {
+                    if (_.some(classes, function (selectedClass) {
+                        return selectedClass.id === classUri || isInClass(classUri, selectedClass.id);
+                    })) {
+                        return;
+                    }
                     classes.push({
                         uri: classUri,
                         label: classLabels[classUri],
@@ -951,7 +995,6 @@ define([
         }
 
         function updateSummary() {
-            var items = getBulkSelection();
             var $host = getSummaryHost();
             var selection = getSelectionSummary();
             var classes = selection.classes;
@@ -960,16 +1003,16 @@ define([
 
             switch (getSectionId()) {
                 case 'manage_items':
-                    resourceCount = items.length === 1 ? __('%d item', items.length) : __('%d items', items.length);
+                    resourceCount = selection.total === 1 ? __('%d item', selection.total) : __('%d items', selection.total);
                     break;
                 case 'manage_tests':
-                    resourceCount = items.length === 1 ? __('%d test', items.length) : __('%d tests', items.length);
+                    resourceCount = selection.total === 1 ? __('%d test', selection.total) : __('%d tests', selection.total);
                     break;
                 case 'media_manager':
-                    resourceCount = __('%d media', items.length);
+                    resourceCount = __('%d media', selection.total);
                     break;
                 default:
-                    resourceCount = items.length === 1 ? __('%d resource', items.length) : __('%d resources', items.length);
+                    resourceCount = selection.total === 1 ? __('%d resource', selection.total) : __('%d resources', selection.total);
             }
             $host.find('.selection-summary-count').text(classes.length
                 ? __('%s and %s', resourceCount, classes.length === 1
@@ -979,9 +1022,10 @@ define([
             $host.find('.selection-summary-title').text(getIndividualTitle(individualItems.length));
             $host.find('.selection-summary-classes').toggle(classes.length > 0);
             $host.find('.selection-summary-individual').toggle(individualItems.length > 0);
+            $host.find('.selection-summary-classes').toggleClass('has-individual-items', individualItems.length > 0);
 
-            updateSummaryList(summary, individualItems);
-            updateSummaryList(classSummary, classes);
+            updateSummaryList(summary, individualItems, false);
+            updateSummaryList(classSummary, classes, true);
         }
 
         function initSummary() {
@@ -1019,6 +1063,7 @@ define([
                 nodes: {nodes: [], total: 0},
                 icon: options.icon || 'item',
                 multiple: false,
+                pageSize: 100000,
                 preventSelection: function () { return true; }
             }).on('render', updateSummary);
             classSummary = resourceListFactory($host.find('.selection-summary-classes .container-content'), {
