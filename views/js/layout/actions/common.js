@@ -65,6 +65,13 @@ define([
         confirmCopy: __('The properties of the source class will be replaced by those of the destination class. This might result in a loss of metadata. Continue anyway?')
     };
 
+    function clearBulkSelection(tree) {
+        const bulkSelection = tree && $(tree).data('jstreeBulkSelection');
+        if (bulkSelection) {
+            bulkSelection.clearSelection();
+        }
+    }
+
     /**
      * Cleans up the main panel and creates a container
      * @returns {jQuery}
@@ -331,6 +338,7 @@ define([
                     __('Please confirm deletion'),
                     // accept
                     () => {
+                        clearBulkSelection(actionContext.tree);
                         request({
                             url: this.url,
                             method: 'POST',
@@ -424,6 +432,7 @@ define([
                     confirmMessage,
                     //accept
                     () => {
+                        clearBulkSelection(actionContexts.tree || (actionContexts[0] && actionContexts[0].tree));
                         request({
                             url: this.url,
                             method: 'POST',
