@@ -29,6 +29,66 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         return requests;
     }
 
+    QUnit.test('empty classes remain selected through reload and support mixed selection and removal', function (assert) {
+        var done = assert.async();
+        var requests = stubDeferredAjax();
+        var callbacks = {onparse: function (html) { return $(html); }, onload: function () {}};
+        var actions = {
+            on: function () {}, getBy: function () {}, updateState: function () {}, updateContext: function () {}
+        };
+        var $fixture = $('#qunit-fixture');
+        $fixture.html(
+            '<div id="panel-manage_items"><div class="content-container"><div class="content-block"></div></div>' +
+            '<div class="tree"><ul><li class="node-class leaf" data-uri="empty" data-signature="sig-empty">' +
+            '<a>Empty class</a></li><li class="node-class" data-uri="other"><a>Other</a><ul>' +
+            '<li class="node-instance" data-uri="item"><a>Item</a></li></ul></li></ul></div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        var helper = createBulkSelection($tree, {sectionId: 'manage_items', rootClassUri: 'root'});
+        helper.attach(callbacks, actions);
+        callbacks.onload();
+        var bulk = $tree.data('jstreeBulkSelection');
+        var $checkbox = $tree.find('[data-uri="empty"] > input');
+
+        function toggle(selected) {
+            $checkbox.prop('checked', selected).trigger('change');
+            requests[requests.length - 1].resolve([]);
+            return new Promise(function (resolve) { setTimeout(resolve, 30); });
+        }
+
+        toggle(true).then(function () {
+            assert.ok($checkbox.prop('checked'), 'empty class remains checked after loading');
+            assert.strictEqual(bulk.getBulkSelection()[0].type, 'class', 'actions receive a class');
+            assert.strictEqual(bulk.getBulkSelection()[0].signature, 'sig-empty', 'class signature is retained');
+            assert.strictEqual(helper.getActionContext().id, 'empty', 'single class action has its resource id');
+            assert.strictEqual(bulk.getSelectionSummary().classes.length, 1, 'class appears in the summary');
+            assert.strictEqual(bulk.getSelectionSummary().instances.length, 0, 'class is not an individual instance');
+            assert.strictEqual(bulk.getSelectionSummary().total, 0, 'class is not counted as an item');
+            assert.notOk($fixture.find('.bulk-selection-summary-host').hasClass('hidden'), 'summary is visible');
+            callbacks.onload();
+            assert.ok($checkbox.prop('checked'), 'reload retains the empty class');
+
+            $tree.find('[data-uri="item"] > input').prop('checked', true).trigger('change');
+            assert.strictEqual(bulk.getBulkSelection().length, 2, 'empty class and item can be selected together');
+            assert.strictEqual(bulk.getSelectionSummary().instances.length, 1, 'mixed summary counts the item');
+            return toggle(false);
+        }).then(function () {
+            assert.notOk($checkbox.prop('checked'), 'empty class can be unchecked');
+            assert.deepEqual(_.map(bulk.getBulkSelection(), 'id'), ['item'], 'unchecking keeps the other selection');
+            return toggle(true);
+        }).then(function () {
+            $tree.trigger('removenode.taotree', [{id: 'empty'}]);
+            assert.deepEqual(_.map(bulk.getBulkSelection(), 'id'), ['item'], 'deletion removes the selected empty class');
+            return toggle(true);
+        }).then(function () {
+            bulk.clearSelection();
+            assert.notOk($checkbox.prop('checked'), 'clear unchecks the empty class');
+            assert.strictEqual(bulk.getBulkSelection().length, 0, 'clear removes all selection entries');
+        }).catch(function (error) {
+            assert.ok(false, error.stack || error.message);
+        }).then(done);
+    });
+
     QUnit.test('checkboxes share a right edge at every tree depth and stay vertically centered', function (assert) {
         var $fixture = $('#qunit-fixture');
         var callbacks = {

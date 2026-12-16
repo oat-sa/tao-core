@@ -26,6 +26,7 @@ define([
     'lodash',
     'core/promise',
     'core/request',
+    'core/dataProvider/request',
     'layout/section',
     'layout/actions/binder',
     'layout/actions/removeNodeRequestData',
@@ -33,6 +34,7 @@ define([
     'layout/permissions',
     'provider/resources',
     'ui/destination/selector',
+    'ui/taskQueueButton/standardButton',
     'uri',
     'ui/feedback',
     'ui/dialog/confirm',
@@ -44,6 +46,7 @@ define([
     _,
     Promise,
     request,
+    dataProviderRequest,
     section,
     binder,
     removeNodeRequestData,
@@ -51,6 +54,7 @@ define([
     permissionsManager,
     resourceProviderFactory,
     destinationSelectorFactory,
+    taskCreationButtonFactory,
     uri,
     feedback,
     confirmDialog,
@@ -70,6 +74,30 @@ define([
         if (bulkSelection) {
             bulkSelection.clearSelection();
         }
+    }
+
+    function createCsrfTaskQueue(queue) {
+        return {
+            pollAllStop: queue.pollAllStop.bind(queue),
+            pollAll: queue.pollAll.bind(queue),
+            trigger: queue.trigger.bind(queue),
+            archive: queue.archive.bind(queue),
+            download: queue.download.bind(queue),
+            create: (url, data) => dataProviderRequest(url, data, 'POST', {}, true, false).then(creationResult => {
+                if (!creationResult || !creationResult.task || !creationResult.task.id) {
+                    throw new Error('failed to get task data');
+                }
+
+                queue.trigger('created', creationResult);
+                return queue.pollSingle(creationResult.task.id).then(result => {
+                    if (creationResult.extra) {
+                        result.extra = creationResult.extra;
+                    }
+                    queue.trigger(result.finished ? 'fastFinished' : 'enqueued', result);
+                    return result;
+                });
+            })
+        };
     }
 
     /**
@@ -392,6 +420,7 @@ define([
         binder.register('removeNodes', function removeNodes(actionContexts) {
             let confirmMessage = '';
             const data = {};
+            const actionTree = actionContexts && actionContexts.tree;
 
             if (!_.isArray(actionContexts)) {
                 actionContexts = [actionContexts];
@@ -403,6 +432,16 @@ define([
             data.ids = _.map(actionContexts, function (elem) {
                 return { id: elem.id, signature: elem.signature };
             });
+            data.classes = _.uniqBy(_.compact(_.map(instances, function (instance) {
+                if (!instance.classUri || !instance.classSignature) {
+                    return null;
+                }
+
+                return {
+                    id: uri.decode(instance.classUri),
+                    signature: instance.classSignature
+                };
+            })), 'id');
 
             if (actionContexts.length === 1) {
                 confirmMessage = __('Please confirm deletion');
@@ -432,19 +471,74 @@ define([
                     confirmMessage,
                     //accept
                     () => {
-                        clearBulkSelection(actionContexts.tree || (actionContexts[0] && actionContexts[0].tree));
-                        request({
-                            url: this.url,
-                            method: 'POST',
-                            data: data,
-                            dataType: 'json'
-                        }).then(response => {
-                            if (response.success && response.deleted) {
-                                resolve(response.deleted);
-                            } else {
-                                reject(new Error(response.message || __('Unable to delete the selected resources')));
+                        const taskUrl = this.url.replace(/\/deleteAll(?=\/|[?#]|$)/, '/deleteAllAsync');
+                        const tree = actionTree || (actionContexts[0] && actionContexts[0].tree);
+                        clearBulkSelection(tree);
+                        let actionResolved = false;
+                        let taskId;
+                        const completedTaskIds = {};
+                        let treeRefreshed = false;
+                        const refreshTree = () => {
+                            if (!treeRefreshed && tree) {
+                                treeRefreshed = true;
+                                $(tree).trigger('refresh.taotree');
                             }
-                        });
+                        };
+                        const resolveWithoutRefreshing = () => {
+                            if (!actionResolved) {
+                                actionResolved = true;
+                                // The tree is refreshed after the queued task completes.
+                                resolve([]);
+                            }
+                        };
+                        const refreshTreeOnCompletion = task => {
+                            if (task.status === 'completed' || task.status === 'failed') {
+                                completedTaskIds[task.id] = true;
+                            }
+                            if (task.id === taskId && completedTaskIds[task.id]) {
+                                taskQueue.off('multitaskstatuschange', refreshTreeOnCompletion);
+                                refreshTree();
+                            }
+                        };
+                        taskQueue.on('multitaskstatuschange', refreshTreeOnCompletion);
+                        const taskButton = taskCreationButtonFactory({
+                            type: 'info',
+                            icon: 'delete',
+                            title: __('Delete selected resources'),
+                            label: __('Delete'),
+                            taskQueue: createCsrfTaskQueue(taskQueue),
+                            taskCreationUrl: taskUrl,
+                            taskCreationData: data
+                        })
+                            .on('enqueued', result => {
+                                taskId = result.task.id;
+                                if (completedTaskIds[taskId]) {
+                                    refreshTreeOnCompletion({ id: taskId, status: 'completed' });
+                                }
+                                resolveWithoutRefreshing();
+                            })
+                            .on('finished', result => {
+                                taskId = result.task.id;
+                                const report = result.task && result.task.report;
+                                if (result.task.status === 'failed' || (report && report.type === 'error')) {
+                                    feedback().error((report && report.message) || __('Unable to delete the selected resources'));
+                                } else {
+                                    feedback().success(__('Resources deleted'));
+                                }
+                                taskQueue.off('multitaskstatuschange', refreshTreeOnCompletion);
+                                refreshTree();
+                                resolveWithoutRefreshing();
+                            })
+                            .on('error', error => {
+                                taskQueue.off('multitaskstatuschange', refreshTreeOnCompletion);
+                                if (actionResolved) {
+                                    feedback().error(error.message || __('Unable to delete the selected resources'));
+                                } else {
+                                    reject(error);
+                                }
+                            });
+
+                        taskButton.createTask();
                     },
                     //cancel
                     () => reject({ cancel: true })
@@ -613,7 +707,78 @@ define([
                     selectorOptions.confirm = messages.confirmCopy;
                 }
 
-                destinationSelectorFactory($container, selectorOptions)
+                let destinationClass;
+                const refreshTree = () => {
+                    const tree = actionContext.tree || contexts[0].tree;
+                    if (tree) {
+                        $(tree).trigger('refresh.taotree', [destinationClass]);
+                    }
+                };
+                if (isBulk) {
+                    // The shared queue create() request omits CSRF headers. Keep the
+                    // tokenized CopyTo provider while using the standard task button.
+                    selectorOptions.taskQueue = Object.assign(Object.create(taskQueue), {
+                        create(url, data) {
+                            return resourceProvider
+                                .copyTo(data.ids, data.destinationClassUri, null, data.aclMode)
+                                .then(created => {
+                                    if (!created || !created.task || !created.task.id) {
+                                        throw new Error(__('Unable to copy the resources'));
+                                    }
+                                    taskQueue.trigger('created', created);
+                                    return taskQueue.pollSingle(created.task.id).then(result => {
+                                        if (created.extra) {
+                                            result.extra = created.extra;
+                                        }
+                                        taskQueue.trigger(result.finished ? 'fastFinished' : 'enqueued', result);
+                                        return result;
+                                    });
+                                });
+                        }
+                    });
+                    selectorOptions.taskCreationUrl = this.url;
+                    selectorOptions.taskCreationData = function () {
+                        const selection = destinationSelector.resourceSelector.getSelection();
+                        destinationClass = _.map(selection, 'uri')[0];
+                        return {
+                            ids: selectedData,
+                            destinationClassUri: destinationClass,
+                            aclMode: destinationSelector.getElement().find('input[name="acl-mode"]:checked').val()
+                        };
+                    };
+                }
+                const destinationSelector = destinationSelectorFactory($container, selectorOptions)
+                    .on('render', function () {
+                        if (isBulk) {
+                            this.taskCreationButton.on('enqueued', result => {
+                                const refreshOnCompletion = task => {
+                                    if (task.id === result.task.id && (task.status === 'completed' || task.status === 'failed')) {
+                                        taskQueue.off('multitaskstatuschange', refreshOnCompletion);
+                                        taskQueue.off('multitaskadded', refreshOnCompletion);
+                                        refreshTree();
+                                    }
+                                };
+                                taskQueue.on('multitaskstatuschange', refreshOnCompletion);
+                                taskQueue.on('multitaskadded', refreshOnCompletion);
+                                taskQueue.pollAll();
+                                resolve(destinationClass);
+                            });
+                        }
+                    })
+                    .on('finished', result => {
+                        const report = result.task && result.task.report;
+                        if (result.task.status === 'failed' || (report && report.type === 'error')) {
+                            feedback().error((report && report.message) || __('Unable to copy the resources'));
+                        } else {
+                            feedback().success(__('Resources copied'));
+                        }
+                        refreshTree();
+                        resolve(destinationClass);
+                    })
+                    .on('continue', () => {
+                        refreshTree();
+                        resolve(destinationClass);
+                    })
                     .on('query', function onQuery(params) {
                         //asks only classes
                         params.classOnly = true;
@@ -627,6 +792,9 @@ define([
                     })
                     .on('select', function onSelect(destinationClassUri, aclTransferMode) {
                         if (!_.isEmpty(destinationClassUri)) {
+                            if (isBulk) {
+                                return;
+                            }
                             this.disable();
 
                             if (!isBulk) {
@@ -649,41 +817,6 @@ define([
                                 return;
                             }
 
-                            resourceProvider.copyTo(selectedData, destinationClassUri, null, aclTransferMode)
-                                .then(created => {
-                                    if (!created || !created.task || !created.task.id) {
-                                        throw new Error(__('Unable to copy the resources'));
-                                    }
-                                    return taskQueue.pollSingle(created.task.id);
-                                }).then(result => {
-                                    if (result.finished) {
-                                        const report = result.task && result.task.report;
-                                        if (result.task.status === 'failed' || (report && report.type === 'error')) {
-                                            feedback().error((report && report.message) || __('Unable to copy the resources'));
-                                        } else {
-                                            feedback().success(__('Resources copied'));
-                                        }
-                                        if (actionContext.tree) {
-                                            $(actionContext.tree).trigger('refresh.taotree', [destinationClassUri]);
-                                        }
-                                    } else {
-                                        feedback().info(__('Copying resources has been moved to the background.'));
-                                        if (actionContext.tree) {
-                                            const taskId = result.task.id;
-                                            const refreshOnCompletion = task => {
-                                                if (task.id === taskId && (task.status === 'completed' || task.status === 'failed')) {
-                                                    taskQueue.off('multitaskstatuschange', refreshOnCompletion);
-                                                    taskQueue.off('multitaskadded', refreshOnCompletion);
-                                                    $(actionContext.tree).trigger('refresh.taotree', [destinationClassUri]);
-                                                }
-                                            };
-                                            taskQueue.on('multitaskstatuschange', refreshOnCompletion);
-                                            taskQueue.on('multitaskadded', refreshOnCompletion);
-                                        }
-                                        taskQueue.pollAll();
-                                    }
-                                    return resolve(destinationClassUri);
-                            }).catch(err => this.trigger('error', err));
                         }
                     })
                     .on('error', reject);

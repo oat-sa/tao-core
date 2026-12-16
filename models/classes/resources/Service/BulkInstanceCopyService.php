@@ -23,6 +23,7 @@ declare(strict_types=1);
 namespace oat\tao\model\resources\Service;
 
 use oat\generis\model\data\Ontology;
+use oat\tao\model\resources\Contract\RootClassesListServiceInterface;
 use oat\tao\model\resources\Command\ResourceTransferCommand;
 use oat\tao\model\resources\Contract\ResourceTransferInterface;
 use Psr\Log\LoggerInterface;
@@ -42,15 +43,18 @@ class BulkInstanceCopyService
     private ResourceTransferInterface $resourceTransfer;
     private Ontology $ontology;
     private LoggerInterface $logger;
+    private RootClassesListServiceInterface $rootClasses;
 
     public function __construct(
         ResourceTransferInterface $resourceTransfer,
         Ontology $ontology,
-        LoggerInterface $logger
+        LoggerInterface $logger,
+        RootClassesListServiceInterface $rootClasses
     ) {
         $this->resourceTransfer = $resourceTransfer;
         $this->ontology = $ontology;
         $this->logger = $logger;
+        $this->rootClasses = $rootClasses;
     }
 
     /**
@@ -103,7 +107,7 @@ class BulkInstanceCopyService
     }
 
     /**
-     * Copy queued multiselect resources while retaining their shared class structure.
+     * Copy selected classes and item groups directly into the destination.
      * This method is used only by the asynchronous Copy To task.
      *
      * @param string[] $ids
@@ -144,6 +148,35 @@ class BulkInstanceCopyService
             }
         }
 
+        if ($selection['classes'] === []) {
+            return $selection;
+        }
+
+        // A selected class already includes its descendants and their instances.
+        foreach (['classes', 'instances'] as $key) {
+            $selection[$key] = array_values(array_filter(
+                $selection[$key],
+                function (string $id) use ($selection, $key): bool {
+                    $types = $key === 'classes'
+                        ? [$this->ontology->getClass($id)]
+                        : $this->ontology->getResource($id)->getTypes();
+                    foreach ($selection['classes'] as $classId) {
+                        if ($key === 'classes' && $id === $classId) {
+                            continue;
+                        }
+                        $class = $this->ontology->getClass($classId);
+                        foreach ($types as $type) {
+                            if ($type->getUri() === $classId || $type->isSubClassOf($class)) {
+                                return false;
+                            }
+                        }
+                    }
+
+                    return true;
+                }
+            ));
+        }
+
         return $selection;
     }
 
@@ -165,8 +198,8 @@ class BulkInstanceCopyService
     }
 
     /**
-     * Copy instances through their closest shared source class, or use one
-     * class path per instance when no shared class represents the selection.
+     * Group selected items by their own class, without copying ancestor classes.
+     * Items belonging directly to a resource root go straight into the destination.
      *
      * @param string[] $instanceIds
      * @param array{succeeded:int,failures:array<int,array{id:string,message:string}>} $result
@@ -177,44 +210,27 @@ class BulkInstanceCopyService
         ?string $aclMode,
         array &$result
     ): void {
-        if ($instanceIds === []) {
-            return;
+        $groups = [];
+        $rootUris = $this->rootClasses->listUris();
+        foreach ($instanceIds as $id) {
+            try {
+                $types = $this->getResourceTypes($id);
+                if ($types === null || count($types) !== 1) {
+                    throw new RuntimeException(sprintf('Unable to determine a unique source class for "%s".', $id));
+                }
+                $classUri = $types[0]->getUri();
+                if (in_array($classUri, $rootUris, true)) {
+                    $this->copyInstance($id, $destinationClassUri, $aclMode);
+                    $result['succeeded']++;
+                } else {
+                    $groups[$classUri][] = $id;
+                }
+            } catch (Throwable $exception) {
+                $this->recordAsyncCopyFailure($id, $destinationClassUri, $exception, $result);
+            }
         }
-
-        try {
-            $sourceClass = $this->findCommonSourceClass($instanceIds);
-        } catch (Throwable) {
-            $sourceClass = null;
-        }
-        if ($sourceClass === null) {
-            $this->copySelectedInstancesIndividually($instanceIds, $destinationClassUri, $aclMode, $result);
-            return;
-        }
-
-        $this->copyAsyncGroup(
-            $instanceIds,
-            $sourceClass->getUri(),
-            $destinationClassUri,
-            $aclMode,
-            $instanceIds,
-            $result
-        );
-    }
-
-    /**
-     * Copy each selected instance through its own matching class path.
-     *
-     * @param string[] $instanceIds
-     * @param array{succeeded:int,failures:array<int,array{id:string,message:string}>} $result
-     */
-    private function copySelectedInstancesIndividually(
-        array $instanceIds,
-        string $destinationClassUri,
-        ?string $aclMode,
-        array &$result
-    ): void {
-        foreach ($instanceIds as $instanceId) {
-            $this->copyAsyncInstanceWithStructure($instanceId, $destinationClassUri, $aclMode, $result);
+        foreach ($groups as $classUri => $ids) {
+            $this->copyAsyncGroup($ids, $classUri, $destinationClassUri, $aclMode, $ids, $result);
         }
     }
 
@@ -234,48 +250,6 @@ class BulkInstanceCopyService
             'failed' => $failed,
             'failures' => $result['failures'],
         ];
-    }
-
-    /**
-     * Copy one instance through the nearest class shared with the destination.
-     * Record a per-instance failure if no compatible source path is found.
-     *
-     * @param array{succeeded:int,failures:array<int,array{id:string,message:string}>} $result
-     */
-    private function copyAsyncInstanceWithStructure(
-        string $instanceId,
-        string $destinationClassUri,
-        ?string $aclMode,
-        array &$result
-    ): void {
-        try {
-            $sourceClass = $this->findSourceClassForDestination($instanceId, $destinationClassUri);
-        } catch (Throwable $exception) {
-            $this->recordAsyncCopyFailure($instanceId, $destinationClassUri, $exception, $result);
-
-            return;
-        }
-
-        if ($sourceClass === null) {
-            $exception = new RuntimeException(
-                sprintf(
-                    'Unable to find a source class for resource "%s" in the destination class hierarchy.',
-                    $instanceId
-                )
-            );
-            $this->recordAsyncCopyFailure($instanceId, $destinationClassUri, $exception, $result);
-
-            return;
-        }
-
-        $this->copyAsyncGroup(
-            [$instanceId],
-            $sourceClass->getUri(),
-            $destinationClassUri,
-            $aclMode,
-            [$instanceId],
-            $result
-        );
     }
 
     /**
@@ -357,52 +331,6 @@ class BulkInstanceCopyService
     }
 
     /**
-     * Find the closest class that contains every selected instance.
-     *
-     * @param string[] $ids
-     */
-    private function findCommonSourceClass(array $ids): ?\core_kernel_classes_Class
-    {
-        $resourceTypes = [];
-        foreach (array_unique(array_map('strval', $ids)) as $id) {
-            $types = $this->getResourceTypes($id);
-            if ($types === null) {
-                return null;
-            }
-            $resourceTypes[] = $types;
-        }
-
-        $candidateAncestors = $this->getClassAndAncestors($resourceTypes[0][0]);
-        foreach ($candidateAncestors as $candidate) {
-            if ($this->isCommonAncestorOfResourceTypes($candidate, $resourceTypes)) {
-                return $candidate;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Check whether a class is an ancestor of every selected resource type.
-     *
-     * @param \core_kernel_classes_Class[][] $resourceTypes
-     */
-    private function isCommonAncestorOfResourceTypes(\core_kernel_classes_Class $candidate, array $resourceTypes): bool
-    {
-        foreach ($resourceTypes as $types) {
-            foreach ($types as $type) {
-                if ($type->equals($candidate) || $type->isSubClassOf($candidate)) {
-                    continue;
-                }
-
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
      * @return \core_kernel_classes_Class[]|null
      */
     private function getResourceTypes(string $resourceUri): ?array
@@ -419,64 +347,6 @@ class BulkInstanceCopyService
         } catch (Throwable) {
             return null;
         }
-    }
-
-    private function findSourceClassForDestination(
-        string $instanceId,
-        string $destinationClassUri
-    ): ?\core_kernel_classes_Class {
-        $resourceTypes = $this->getResourceTypes($instanceId);
-        if ($resourceTypes === null) {
-            return null;
-        }
-
-        $destinationAncestors = $this->getClassAndAncestors($this->ontology->getClass($destinationClassUri));
-        $destinationAncestorUris = array_fill_keys(
-            array_map(static fn (\core_kernel_classes_Class $class): string => $class->getUri(), $destinationAncestors),
-            true
-        );
-
-        foreach ($this->getClassAndAncestors($resourceTypes[0]) as $candidate) {
-            if (!isset($destinationAncestorUris[$candidate->getUri()])) {
-                continue;
-            }
-
-            foreach ($resourceTypes as $type) {
-                if (!$type->equals($candidate) && !$type->isSubClassOf($candidate)) {
-                    continue 2;
-                }
-            }
-
-            return $candidate;
-        }
-
-        return null;
-    }
-
-    /**
-     * @return core_kernel_classes_Class[]
-     */
-    private function getClassAndAncestors(\core_kernel_classes_Class $class, array &$visited = []): array
-    {
-        $classes = [];
-        $queue = [$class];
-        while ($queue !== []) {
-            $candidate = array_shift($queue);
-            $classUri = $candidate->getUri();
-            if (isset($visited[$classUri])) {
-                continue;
-            }
-            $visited[$classUri] = true;
-            $classes[] = $candidate;
-
-            foreach ($candidate->getParentClasses() as $parentClass) {
-                if (!isset($visited[$parentClass->getUri()])) {
-                    $queue[] = $parentClass;
-                }
-            }
-        }
-
-        return $classes;
     }
 
     private function copyInstance(string $id, string $destinationClassUri, ?string $aclMode): void
