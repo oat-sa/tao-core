@@ -49,7 +49,7 @@ class BulkInstanceCopyServiceTest extends TestCase
     /** @var LoggerInterface|MockObject */
     private $logger;
 
-    protected function setUp(): void
+    public function setUp(): void
     {
         $this->resourceTransfer = $this->createMock(ResourceTransferInterface::class);
         $this->ontology = $this->createMock(Ontology::class);
@@ -86,6 +86,67 @@ class BulkInstanceCopyServiceTest extends TestCase
 
         $this->assertSame(1, $result['succeeded']);
         $this->assertSame([], $result['failures']);
+    }
+
+    /** @dataProvider hierarchyFailureProvider */
+    public function testHierarchyFailureDoesNotAbortOtherCopies(string $failure): void
+    {
+        $selectedClass = $this->createClassMock('selected');
+        $selectedClass->method('isClass')->willReturn(true);
+        $brokenClass = $this->createMock(core_kernel_classes_Class::class);
+        $brokenClass->method('getUri')->willReturn('broken');
+        $isBrokenClass = in_array($failure, ['getClass', 'classHierarchy'], true);
+        $brokenClass->method('isClass')->willReturn($isBrokenClass);
+        $brokenClass->method('isSubClassOf')->willThrowException(new RuntimeException('hierarchy unavailable'));
+        $brokenItem = $this->createMock(core_kernel_classes_Resource::class);
+        if ($failure === 'getTypes') {
+            $brokenItem->method('getTypes')->willThrowException(new RuntimeException('hierarchy unavailable'));
+        } else {
+            $brokenItem->method('getTypes')->willReturn([$brokenClass]);
+        }
+        $root = $this->createClassMock('root');
+        $validItem = $this->createMock(core_kernel_classes_Resource::class);
+        $validItem->method('getTypes')->willReturn([$root]);
+        $this->rootClasses->method('listUris')->willReturn(['root']);
+        $this->ontology->method('getResource')->willReturnMap([
+            ['selected', $selectedClass],
+            ['broken', $isBrokenClass ? $brokenClass : $brokenItem],
+            ['valid', $validItem],
+        ]);
+        $this->ontology->method('getClass')->willReturnCallback(
+            static function (string $id) use ($selectedClass, $brokenClass, $failure): core_kernel_classes_Class {
+                if ($id === 'broken') {
+                    if ($failure === 'classHierarchy') {
+                        return $brokenClass;
+                    }
+                    throw new RuntimeException('hierarchy unavailable');
+                }
+
+                return $selectedClass;
+            }
+        );
+        $sources = [];
+        $this->resourceTransfer->expects($this->exactly(2))->method('transfer')
+            ->willReturnCallback(
+                static function (ResourceTransferCommand $command) use (&$sources): ResourceTransferResult {
+                    $sources[] = $command->getFrom();
+
+                    return new ResourceTransferResult('copied-' . $command->getFrom());
+                }
+            );
+
+        $result = $this->sut->copyAllAsync(['broken', 'selected', 'valid'], 'destination', null);
+
+        $this->assertSame(['selected', 'valid'], $sources);
+        $this->assertSame(3, $result['processed']);
+        $this->assertSame(2, $result['succeeded']);
+        $this->assertSame(1, $result['failed']);
+        $this->assertSame([['id' => 'broken', 'message' => 'hierarchy unavailable']], $result['failures']);
+    }
+
+    public function hierarchyFailureProvider(): array
+    {
+        return [['getClass'], ['getTypes'], ['isSubClassOf'], ['classHierarchy']];
     }
 
     public function testCopyAllReturnsSuccessMix(): void

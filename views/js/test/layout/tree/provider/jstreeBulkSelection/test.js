@@ -89,6 +89,50 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         }).then(done);
     });
 
+    QUnit.test('class checkbox reflects partial and cleared membership after deselection', function (assert) {
+        var done = assert.async();
+        var requests = stubDeferredAjax();
+        var callbacks = {onparse: function (html) { return $(html); }, onload: function () {}};
+        var actions = {on: function () {}, getBy: function () {}, updateState: function () {}, updateContext: function () {}};
+        var $fixture = $('#qunit-fixture');
+        $fixture.html('<div id="panel-manage_items"><div class="content-container"><div class="content-block"></div></div>' +
+            '<div class="tree"><ul><li class="node-class" data-uri="parent"><a>Parent</a><ul>' +
+            '<li class="node-instance" data-uri="one"><a>One</a></li>' +
+            '<li class="node-instance" data-uri="two"><a>Two</a></li></ul></li></ul></div></div>');
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items', rootClassUri: 'root'}).attach(callbacks, actions);
+        callbacks.onload();
+        var $parent = $tree.find('[data-uri="parent"] > input');
+        var $one = $tree.find('[data-uri="one"] > input');
+        var $two = $tree.find('[data-uri="two"] > input');
+        var bulk = $tree.data('jstreeBulkSelection');
+        $parent.prop('checked', true).trigger('change');
+        requests[0].resolve(['one', 'two'].map(function (id) {
+            return {type: 'instance', data: id, attributes: {'data-uri': id}};
+        }));
+        setTimeout(function () {
+            assert.ok($parent.prop('checked'), 'full selection checks the class');
+            $one.prop('checked', false).trigger('change');
+            assert.notOk($parent.prop('checked'), 'partial selection unchecks the class');
+            assert.ok($parent.prop('indeterminate'), 'partial selection marks the class indeterminate');
+            assert.strictEqual(bulk.getSelectionSummary().classes.length, 0, 'partial class is absent from the summary');
+            assert.deepEqual(_.map(bulk.getSelectionSummary().instances, 'id'), ['two'],
+                'remaining resources appear individually in Your Selection');
+            assert.deepEqual(_.map(bulk.getBulkSelection(), 'id'), ['two'],
+                'bulk actions receive only the remaining resources');
+            $two.prop('checked', false).trigger('change');
+            assert.notOk($parent.prop('checked'), 'cleared membership leaves the class unchecked');
+            assert.notOk($parent.prop('indeterminate'), 'cleared membership removes the partial state');
+            assert.strictEqual(bulk.getBulkSelection().length, 0, 'deselecting every member clears the selection');
+            assert.ok($fixture.find('.bulk-selection-summary-host').hasClass('hidden'), 'empty summary is hidden');
+            $one.prop('checked', true).trigger('change');
+            $two.prop('checked', true).trigger('change');
+            assert.ok($parent.prop('checked'), 'selecting every member checks the class again');
+            assert.notOk($parent.prop('indeterminate'), 'full selection removes the partial state');
+            done();
+        }, 50);
+    });
+
     QUnit.test('checkboxes share a right edge at every tree depth and stay vertically centered', function (assert) {
         var $fixture = $('#qunit-fixture');
         var callbacks = {
