@@ -152,29 +152,48 @@ class BulkInstanceCopyService
             return $selection;
         }
 
+        $selectedClasses = [];
+        foreach ($selection['classes'] as $classId) {
+            try {
+                $selectedClasses[$classId] = $this->ontology->getClass($classId);
+            } catch (Throwable $exception) {
+                $selection['failures'][] = ['id' => $classId, 'message' => $exception->getMessage()];
+            }
+        }
+        $selection['classes'] = array_keys($selectedClasses);
+
         // A selected class already includes its descendants and their instances.
         foreach (['classes', 'instances'] as $key) {
-            $selection[$key] = array_values(array_filter(
-                $selection[$key],
-                function (string $id) use ($selection, $key): bool {
+            $filteredIds = [];
+            foreach ($selection[$key] as $id) {
+                try {
                     $types = $key === 'classes'
-                        ? [$this->ontology->getClass($id)]
+                        ? [$selectedClasses[$id]]
                         : $this->ontology->getResource($id)->getTypes();
-                    foreach ($selection['classes'] as $classId) {
+                    $covered = false;
+                    foreach ($selectedClasses as $classId => $class) {
                         if ($key === 'classes' && $id === $classId) {
                             continue;
                         }
-                        $class = $this->ontology->getClass($classId);
                         foreach ($types as $type) {
                             if ($type->getUri() === $classId || $type->isSubClassOf($class)) {
-                                return false;
+                                $covered = true;
+                                break 2;
                             }
                         }
                     }
 
-                    return true;
+                    if (!$covered) {
+                        $filteredIds[] = $id;
+                    }
+                } catch (Throwable $exception) {
+                    $selection['failures'][] = ['id' => $id, 'message' => $exception->getMessage()];
                 }
-            ));
+            }
+            $selection[$key] = $filteredIds;
+            if ($key === 'classes') {
+                $selectedClasses = array_intersect_key($selectedClasses, array_flip($filteredIds));
+            }
         }
 
         return $selection;

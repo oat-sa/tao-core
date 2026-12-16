@@ -492,8 +492,9 @@ define([
                 }).length : _.filter(catalog, function (item) {
                     return isInClass(item.classUri, classUri);
                 }).length;
-                var checked = !!catalog[classUri] ||
-                    (!!members && members.length > 0 && selectedCount === members.length);
+                var checked = members && members.length > 0
+                    ? selectedCount === members.length
+                    : !!catalog[classUri];
 
                 ensureCheckbox($class)
                     .attr('aria-label', __('Select class %s', classLabels[classUri] || getNodeLabel($class) || __('class')))
@@ -587,6 +588,18 @@ define([
             }
         }
 
+        function removeSelectedResource(itemUri) {
+            var item = catalog[itemUri];
+            var classUri = item && item.type === 'instance' ? item.classUri : itemUri;
+            delete catalog[itemUri];
+            _.forEach(catalog, function (selectedItem, selectedUri) {
+                if (selectedItem.type === 'class' &&
+                    (isInClass(classUri, selectedUri) || _.includes(classMembers[selectedUri] || [], itemUri))) {
+                    delete catalog[selectedUri];
+                }
+            });
+        }
+
         function setSelected($li, selected) {
             var itemUri = $li.data('uri');
             var label;
@@ -613,7 +626,7 @@ define([
                     classSignature: classMeta.classSignature
                 };
             } else {
-                delete catalog[itemUri];
+                removeSelectedResource(itemUri);
             }
 
             syncDom();
@@ -852,6 +865,9 @@ define([
                 });
                 _.assign(classParents, result.parents);
                 _.assign(classLabels, result.labels);
+                if (!selected) {
+                    removeSelectedResource(classUri);
+                }
                 _.forEach(catalog, function (item, itemUri) {
                     if (item.type === 'class' && isInClass(itemUri, classUri)) {
                         delete catalog[itemUri];
@@ -932,7 +948,7 @@ define([
 
         function unselect(itemUri) {
             clearContentReveal();
-            delete catalog[itemUri];
+            removeSelectedResource(itemUri);
             syncDom();
             emitChange(true);
         }
