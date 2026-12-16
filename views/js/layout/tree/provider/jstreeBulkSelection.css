@@ -66,10 +66,6 @@
     display: none;
 }
 
-.tree-action-bar.bulk-selection-actions-hidden {
-    display: none;
-}
-
 .content-panel:has(> .content-container > .resource-selection-summary:not(.hidden)) {
     min-height: calc(100vh - var(--header-bar-height, 64px) - var(--footer-bar-height, 34px));
 }
