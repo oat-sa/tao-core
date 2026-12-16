@@ -31,6 +31,9 @@ use oat\tao\model\resources\Service\ClassMover;
 use oat\tao\model\resources\Service\InstanceCopier;
 use oat\tao\model\resources\Service\BulkInstanceCopyService;
 use oat\tao\model\resources\Service\BulkMoveAllService;
+use oat\tao\model\resources\Service\BulkDeleteAllService;
+use oat\generis\model\resource\Service\ResourceDeleter;
+use oat\tao\model\resources\Service\ClassDeleter;
 use oat\tao\model\resources\Service\ClassCopierProxy;
 use oat\tao\model\resources\Service\ClassMetadataMapper;
 use oat\tao\model\resources\Service\ClassMetadataCopier;
@@ -203,6 +206,20 @@ class CopierServiceProvider implements ContainerServiceProviderInterface
                     service(Ontology::SERVICE_ID),
                     service(ResourceTransferProxy::class),
                     service(LoggerService::SERVICE_ID),
+                ]
+            );
+
+        $services
+            ->set(BulkDeleteAllService::class, BulkDeleteAllService::class)
+            ->public()
+            ->args(
+                [
+                    service(QueueDispatcherInterface::SERVICE_ID),
+                    service(PermissionChecker::class),
+                    service(SignatureValidator::class),
+                    service(Ontology::SERVICE_ID),
+                    service(ClassDeleter::class),
+                    service(ResourceDeleter::class),
                 ]
             );
     }
