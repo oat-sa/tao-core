@@ -103,6 +103,11 @@ class ClassCopierTest extends TestCase
         );
     }
 
+    /**
+     * Verify that a selected transfer excludes unselected instances and empty branches.
+     *
+     * @return void
+     */
     public function testTransferCopiesOnlySelectedInstances(): void
     {
         $rootClass = $this->createClass('rootClassUri', 'rootClassLabel');
@@ -126,7 +131,10 @@ class ClassCopierTest extends TestCase
             $selectedInstance,
             $unselectedInstance,
         ]);
-        $sourceClass->expects($this->once())->method('getSubClasses')->willReturn([]);
+        $emptyClass = $this->createClass('emptyClassUri', 'empty');
+        $emptyClass->method('getInstances')->willReturn([]);
+        $emptyClass->method('getSubClasses')->willReturn([]);
+        $sourceClass->expects($this->once())->method('getSubClasses')->willReturn([$emptyClass]);
         $destinationClass->expects($this->once())->method('equals')->with($rootClass)->willReturn(true);
         $destinationClass->expects($this->once())->method('createSubClass')
             ->with('sourceLabel')->willReturn($newClass);
@@ -152,6 +160,11 @@ class ClassCopierTest extends TestCase
         $this->assertEquals(new ResourceTransferResult('newClassUri'), $result);
     }
 
+    /**
+     * Verify that selections and completion callbacks apply throughout the class tree.
+     *
+     * @return void
+     */
     public function testTransferFiltersSelectedInstancesRecursively(): void
     {
         $rootClass = $this->createClass('rootClassUri', 'rootClassLabel');
@@ -243,18 +256,27 @@ class ClassCopierTest extends TestCase
                 }
             );
 
+        $copiedInstances = [];
         $result = $this->sut->transfer(new ResourceTransferCommand(
             'sourceClassUri',
             'destinationClassUri',
             ResourceTransferCommand::ACL_KEEP_ORIGINAL,
             ResourceTransferCommand::TRANSFER_MODE_COPY,
-            [ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS => [
-                'selectedRootInstanceUri',
-                'selectedChildInstanceUri',
-            ]]
+            [
+                ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS => [
+                    'selectedRootInstanceUri',
+                    'selectedChildInstanceUri',
+                ],
+                ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK => static function (string $uri) use (
+                    &$copiedInstances
+                ): void {
+                    $copiedInstances[] = $uri;
+                },
+            ]
         ));
 
         $this->assertEquals(new ResourceTransferResult('newClassUri'), $result);
+        $this->assertSame(['selectedRootInstanceUri', 'selectedChildInstanceUri'], $copiedInstances);
         $this->assertSame(
             [
                 ['selectedRootInstanceUri', 'newClassUri'],
@@ -273,6 +295,30 @@ class ClassCopierTest extends TestCase
             $this->doCopy($fromClass, $destinationClass),
             $this->sut->copy($fromClass, $destinationClass)
         );
+    }
+
+    /**
+     * Verify that each copy starts with a fresh source tree and validation state.
+     *
+     * @return void
+     */
+    public function testCopyResetsStateBetweenCalls(): void
+    {
+        $source = $this->createClass('source', 'source');
+        $destination = $this->createClass('destination', 'destination');
+        $firstCopy = $this->createClass('first-copy', 'source');
+        $secondCopy = $this->createClass('second-copy', 'source');
+        $firstCopy->method('getProperties')->willReturn([]);
+        $secondCopy->method('getProperties')->willReturn([]);
+        $source->expects($this->exactly(2))->method('getInstances')->willReturn([]);
+        $source->expects($this->exactly(2))->method('getSubClasses')->willReturn([]);
+        $destination->expects($this->exactly(2))->method('createSubClass')
+            ->willReturnOnConsecutiveCalls($firstCopy, $secondCopy);
+        $this->rootClassesListService->expects($this->exactly(2))->method('list')->willReturn([]);
+        $this->classMetadataCopier->expects($this->exactly(2))->method('copy');
+
+        $this->assertSame($firstCopy, $this->sut->copy($source, $destination));
+        $this->assertSame($secondCopy, $this->sut->copy($source, $destination));
     }
 
     public function testCopyWithInvalidDestinationClass(): void

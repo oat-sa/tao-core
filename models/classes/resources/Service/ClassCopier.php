@@ -48,6 +48,7 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
     private Ontology $ontology;
     private array $copiedClasses = [];
     private bool $assertionCompleted = false;
+    private array $sourceTree = [];
 
     public function __construct(
         RootClassesListServiceInterface $rootClassesListService,
@@ -85,10 +86,14 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
      * When the command includes OPTION_SELECTED_INSTANCE_URIS, only those
      * instances are copied into their corresponding classes in the new tree.
      * Without that option, all non-translation instances are copied.
+     *
+     * @param ResourceTransferCommand $command Transfer options and source and destination URIs.
+     * @return ResourceTransferResult The URI of the copied class.
      */
     public function transfer(ResourceTransferCommand $command): ResourceTransferResult
     {
         $class = $this->ontology->getClass($command->getFrom());
+        $this->prepareSourceTree($class);
         $destinationClass = $this->ontology->getClass($command->getTo());
         $selectedInstanceUris = $command->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS] ?? null;
         $instanceCopyCallback = $command->getOptions()[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK] ?? null;
@@ -103,13 +108,32 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
         return new ResourceTransferResult($newClass->getUri());
     }
 
+    /**
+     * Snapshot and copy a complete class tree into the destination.
+     *
+     * @param core_kernel_classes_Class $class Source class.
+     * @param core_kernel_classes_Class $destinationClass Destination parent class.
+     * @return core_kernel_classes_Class The copied class.
+     */
     public function copy(
         core_kernel_classes_Class $class,
         core_kernel_classes_Class $destinationClass
     ): core_kernel_classes_Class {
+        $this->prepareSourceTree($class);
+
         return $this->doCopy($class, $destinationClass);
     }
 
+    /**
+     * Copy a snapshot branch, optionally restricting instances and reporting completed copies.
+     *
+     * @param core_kernel_classes_Class $class Source class.
+     * @param core_kernel_classes_Class $destinationClass Destination parent class.
+     * @param bool $keepOriginalPermission Whether to retain source permissions.
+     * @param array|null $selectedInstanceUris Selected instance URIs indexed as keys, or null for all.
+     * @param callable|null $instanceCopyCallback Called with each successfully copied selected URI.
+     * @return core_kernel_classes_Class The copied class.
+     */
     private function doCopy(
         core_kernel_classes_Class $class,
         core_kernel_classes_Class $destinationClass,
@@ -137,7 +161,7 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
             );
         }
 
-        foreach ($class->getInstances() as $instance) {
+        foreach ($this->sourceTree[spl_object_id($class)]['instances'] as $instance) {
             if ($selectedInstanceUris !== null && !isset($selectedInstanceUris[$instance->getUri()])) {
                 continue;
             }
@@ -162,13 +186,74 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
             }
         }
 
-        foreach ($class->getSubClasses() as $subClass) {
+        foreach ($this->sourceTree[spl_object_id($class)]['children'] as $subClass) {
+            if ($selectedInstanceUris !== null && !$this->containsSelection($subClass, $selectedInstanceUris)) {
+                continue;
+            }
             $this->doCopy($subClass, $newClass, $keepOriginalPermission, $selectedInstanceUris, $instanceCopyCallback);
         }
 
         $this->classMetadataMapper->remove($newClass->getProperties());
 
         return $newClass;
+    }
+
+    /**
+     * Reset state and snapshot the source before the destination tree is modified.
+     *
+     * @param core_kernel_classes_Class $class Root of the source tree.
+     * @return void
+     */
+    private function prepareSourceTree(core_kernel_classes_Class $class): void
+    {
+        $this->sourceTree = [];
+        $this->copiedClasses = [];
+        $this->assertionCompleted = false;
+        $this->snapshotSourceTree($class);
+    }
+
+    /**
+     * Capture instances and children recursively so newly created classes are not traversed.
+     *
+     * @param core_kernel_classes_Class $class Source branch to capture.
+     * @return void
+     */
+    private function snapshotSourceTree(core_kernel_classes_Class $class): void
+    {
+        $uri = spl_object_id($class);
+        if (isset($this->sourceTree[$uri])) {
+            return;
+        }
+        $this->sourceTree[$uri] = [
+            'instances' => $class->getInstances(),
+            'children' => $class->getSubClasses(),
+        ];
+        foreach ($this->sourceTree[$uri]['children'] as $child) {
+            $this->snapshotSourceTree($child);
+        }
+    }
+
+    /**
+     * Determine whether a source branch contains a selected instance.
+     *
+     * @param core_kernel_classes_Class $class Source branch to inspect.
+     * @param array $selection Selected instance URIs indexed as keys.
+     * @return bool Whether the branch contains a selected instance.
+     */
+    private function containsSelection(core_kernel_classes_Class $class, array $selection): bool
+    {
+        foreach ($this->sourceTree[spl_object_id($class)]['instances'] as $instance) {
+            if (isset($selection[$instance->getUri()])) {
+                return true;
+            }
+        }
+        foreach ($this->sourceTree[spl_object_id($class)]['children'] as $child) {
+            if ($this->containsSelection($child, $selection)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function assertInSameRootClass(
