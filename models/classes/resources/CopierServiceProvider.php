@@ -190,6 +190,7 @@ class CopierServiceProvider implements ContainerServiceProviderInterface
                     service(ResourceTransferProxy::class),
                     service(Ontology::SERVICE_ID),
                     service(LoggerService::SERVICE_ID),
+                    service(RootClassesListService::class),
                 ]
             );
 

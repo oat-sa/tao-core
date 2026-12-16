@@ -72,7 +72,11 @@ define([
                 classLabel = $.trim($classAnchor.attr('title') || $classAnchor.text());
             }
 
-            return {classUri: classUri, classLabel: classLabel};
+            return {
+                classUri: classUri,
+                classLabel: classLabel,
+                classSignature: $classLi.data('signature')
+            };
         }
 
         function getBulkSelection() {
@@ -488,7 +492,8 @@ define([
                 }).length : _.filter(catalog, function (item) {
                     return isInClass(item.classUri, classUri);
                 }).length;
-                var checked = !!members && members.length > 0 && selectedCount === members.length;
+                var checked = !!catalog[classUri] ||
+                    (!!members && members.length > 0 && selectedCount === members.length);
 
                 ensureCheckbox($class)
                     .attr('aria-label', __('Select class %s', classLabels[classUri] || getNodeLabel($class) || __('class')))
@@ -524,6 +529,12 @@ define([
                 var item = catalog[itemUri];
                 var classUri = item && item.classUri;
                 var knownMembers = classMembers[classUri];
+
+                // Explicitly selected empty classes are resources in their own
+                // right; instance membership cannot determine their existence.
+                if (item.type === 'class') {
+                    return;
+                }
 
                 if (loadedUris[itemUri]) {
                     var currentClassUri = parentClassByUri[itemUri];
@@ -598,7 +609,8 @@ define([
                     label: label,
                     type: 'instance',
                     classUri: classMeta.classUri,
-                    classLabel: classMeta.classLabel
+                    classLabel: classMeta.classLabel,
+                    classSignature: classMeta.classSignature
                 };
             } else {
                 delete catalog[itemUri];
@@ -608,14 +620,16 @@ define([
             emitChange(true);
         }
 
-        function loadClassSelection(classUri, classLabel, load) {
+        function loadClassSelection(classUri, classLabel, load, classSignature) {
             var resources = {};
             var memberships = {};
             var parents = {};
             var labels = {};
+            var signatures = {};
             var completed = {};
             var stagedPermissions = [];
             var pageSize = 30;
+            signatures[classUri] = classSignature;
 
             function decodeLabel(label) {
                 var textarea = document.createElement('textarea');
@@ -741,7 +755,8 @@ define([
                                 label: decodeLabel(node.data),
                                 type: 'instance',
                                 classUri: currentUri,
-                                classLabel: currentLabel
+                                classLabel: currentLabel,
+                                classSignature: signatures[currentUri]
                             };
                             members.push(itemUri);
                             return false;
@@ -763,8 +778,10 @@ define([
                                 seenClasses[attributes['data-uri']] = true;
                                 childClasses.push({
                                     uri: attributes['data-uri'],
-                                    label: decodeLabel(node.data)
+                                    label: decodeLabel(node.data),
+                                    signature: attributes['data-signature']
                                 });
+                                signatures[attributes['data-uri']] = attributes['data-signature'];
                             }
                         });
                         if (invalid) {
@@ -796,6 +813,7 @@ define([
                     memberships: memberships,
                     parents: parents,
                     labels: labels,
+                    signatures: signatures,
                     permissions: stagedPermissions
                 };
             });
@@ -816,7 +834,7 @@ define([
             activeLoad = load;
             loading = true;
             syncDom();
-            loadClassSelection(classUri, classLabel, load).done(function (result) {
+            loadClassSelection(classUri, classLabel, load, $class.data('signature')).done(function (result) {
                 if (version !== selectionVersion || load.aborted) {
                     return;
                 }
@@ -834,6 +852,23 @@ define([
                 });
                 _.assign(classParents, result.parents);
                 _.assign(classLabels, result.labels);
+                _.forEach(catalog, function (item, itemUri) {
+                    if (item.type === 'class' && isInClass(itemUri, classUri)) {
+                        delete catalog[itemUri];
+                    }
+                });
+                if (selected && !result.memberships[classUri].length) {
+                    catalog[classUri] = {
+                        id: classUri,
+                        uri: classUri,
+                        signature: $class.data('signature'),
+                        rootClassUri: options.rootClassUri,
+                        label: classLabel,
+                        type: 'class',
+                        classUri: classUri,
+                        classLabel: classLabels[classParents[classUri]] || ''
+                    };
+                }
                 if (selected && result.memberships[classUri].length) {
                     catalog[classUri] = {
                         id: classUri,
@@ -1112,7 +1147,12 @@ define([
                     // subtree: the staged results can no longer be trusted.
                     affectsActiveLoad = true;
                 }
-                var removedUris = (classMembers[itemUri] || [itemUri]).slice();
+                var removedUris = (classMembers[itemUri] || []).concat(itemUri);
+                _.forEach(catalog, function (item, selectedUri) {
+                    if (item.type === 'class' && isInClass(selectedUri, itemUri)) {
+                        removedUris.push(selectedUri);
+                    }
+                });
                 _.forEach(removedUris, function (removedUri) {
                     if (removedUri && catalog[removedUri]) {
                         delete catalog[removedUri];

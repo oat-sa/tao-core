@@ -25,6 +25,7 @@ namespace oat\tao\test\unit\model\resources\Service;
 use core_kernel_classes_Resource;
 use core_kernel_classes_Class;
 use oat\generis\model\data\Ontology;
+use oat\tao\model\resources\Contract\RootClassesListServiceInterface;
 use oat\tao\model\resources\Command\ResourceTransferCommand;
 use oat\tao\model\resources\Contract\ResourceTransferInterface;
 use oat\tao\model\resources\ResourceTransferResult;
@@ -37,6 +38,7 @@ use RuntimeException;
 class BulkInstanceCopyServiceTest extends TestCase
 {
     private BulkInstanceCopyService $sut;
+    private RootClassesListServiceInterface $rootClasses;
 
     /** @var ResourceTransferInterface|MockObject */
     private $resourceTransfer;
@@ -53,11 +55,37 @@ class BulkInstanceCopyServiceTest extends TestCase
         $this->ontology = $this->createMock(Ontology::class);
         $this->logger = $this->createMock(LoggerInterface::class);
 
+        $this->rootClasses = $this->createMock(RootClassesListServiceInterface::class);
         $this->sut = new BulkInstanceCopyService(
             $this->resourceTransfer,
             $this->ontology,
-            $this->logger
+            $this->logger,
+            $this->rootClasses
         );
+    }
+
+    public function testSelectedClassIncludesExplicitlySelectedItems(): void
+    {
+        $class = $this->createMock(core_kernel_classes_Class::class);
+        $class->method('getUri')->willReturn('class');
+        $class->method('isClass')->willReturn(true);
+        $item = $this->createMock(core_kernel_classes_Resource::class);
+        $item->method('getTypes')->willReturn([$class]);
+        $this->ontology->method('getResource')->willReturnMap([
+            ['class', $class],
+            ['item', $item],
+        ]);
+        $this->ontology->method('getClass')->with('class')->willReturn($class);
+        $this->resourceTransfer->expects($this->once())->method('transfer')
+            ->with($this->callback(static function (ResourceTransferCommand $command): bool {
+                return $command->getFrom() === 'class' && $command->getTo() === 'destination';
+            }))
+            ->willReturn(new ResourceTransferResult('copiedClass'));
+
+        $result = $this->sut->copyAllAsync(['class', 'item'], 'destination', null);
+
+        $this->assertSame(1, $result['succeeded']);
+        $this->assertSame([], $result['failures']);
     }
 
     public function testCopyAllReturnsSuccessMix(): void
@@ -261,79 +289,69 @@ class BulkInstanceCopyServiceTest extends TestCase
         );
     }
 
-    public function testCopyAllAsyncUsesClosestSharedSourceClassForDifferentSubclasses(): void
+    public function testMixedSelectionCopiesOnlySelectedBranchesIntoDestination(): void
     {
-        $rootClass = $this->createClassMock('rootClassUri');
-        $sourceClass1 = $this->createClassMock('sourceClass1Uri', [$rootClass], ['rootClassUri']);
-        $sourceClass2 = $this->createClassMock('sourceClass2Uri', [$rootClass], ['rootClassUri']);
-
-        $this->mockAsyncInstances([
-            'selected1' => [$sourceClass1],
-            'selected2' => [$sourceClass2],
+        $root = $this->createClassMock('root');
+        $classB = $this->createClassMock('B', [$root], ['root']);
+        $classB->method('isClass')->willReturn(true);
+        $classC = $this->createClassMock('C', [$root], ['root']);
+        $itemCA = $this->createMock(core_kernel_classes_Resource::class);
+        $itemCA->method('getTypes')->willReturn([$classC]);
+        $itemA = $this->createMock(core_kernel_classes_Resource::class);
+        $itemA->method('getTypes')->willReturn([$root]);
+        $this->rootClasses->method('listUris')->willReturn(['root']);
+        $this->ontology->method('getClass')->with('B')->willReturn($classB);
+        $this->ontology->method('getResource')->willReturnMap([
+            ['B', $classB], ['CA', $itemCA], ['A', $itemA],
         ]);
-
-        $this->resourceTransfer
-            ->expects($this->once())
-            ->method('transfer')
-            ->with($this->callback(function (ResourceTransferCommand $command): bool {
-                $this->assertSame('rootClassUri', $command->getFrom());
-                $this->assertSame(
-                    ['selected1', 'selected2'],
-                    $command->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS]
-                );
-
-                return true;
-            }))
-            ->willReturnCallback(static function (ResourceTransferCommand $command): ResourceTransferResult {
-                $callback = $command->getOptions()[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK];
-                $callback('selected1');
-                $callback('selected2');
-
-                return new ResourceTransferResult('copiedClassUri');
+        $commands = [];
+        $this->resourceTransfer->expects($this->exactly(3))->method('transfer')
+            ->willReturnCallback(static function (ResourceTransferCommand $command) use (&$commands) {
+                $commands[$command->getFrom()] = $command;
+                $options = $command->getOptions();
+                if (isset($options[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK])) {
+                    $options[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK]('CA');
+                }
+                return new ResourceTransferResult('copied-' . $command->getFrom());
             });
 
-        $result = $this->sut->copyAllAsync(['selected1', 'selected2'], 'destinationClassUri', null);
+        $result = $this->sut->copyAllAsync(['B', 'CA', 'A'], 'destinationA', null);
 
-        $this->assertSame(2, $result['processed']);
-        $this->assertSame(2, $result['succeeded']);
-        $this->assertSame(0, $result['failed']);
+        $this->assertSame(3, $result['succeeded']);
         $this->assertSame([], $result['failures']);
+        $this->assertCount(3, $commands);
+        foreach (['B', 'C', 'A'] as $source) {
+            $this->assertSame('destinationA', $commands[$source]->getTo());
+        }
+        $this->assertSame([], $commands['B']->getOptions());
+        $this->assertSame([], $commands['A']->getOptions());
+        $this->assertSame(
+            ['CA'],
+            $commands['C']->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS]
+        );
     }
 
-    public function testCopyAllAsyncUsesClosestSharedClassAcrossMultipleInheritancePaths(): void
+    public function testItemsFromDifferentClassesKeepTheirOwnClassesWithoutCommonAncestor(): void
     {
-        $rootClass = $this->createClassMock('rootClassUri');
-        $leftClass = $this->createClassMock('leftClassUri', [$rootClass], ['rootClassUri']);
-        $sharedClass = $this->createClassMock('sharedClassUri', [$rootClass], ['rootClassUri']);
-        $typeA = $this->createClassMock(
-            'typeAUri',
-            [$leftClass, $sharedClass],
-            ['leftClassUri', 'sharedClassUri', 'rootClassUri']
-        );
-        $typeB = $this->createClassMock('typeBUri', [$sharedClass], ['sharedClassUri', 'rootClassUri']);
-        $this->mockAsyncInstances([
-            'selectedA' => [$typeA],
-            'selectedB' => [$typeB],
-        ]);
-
-        $this->resourceTransfer
-            ->expects($this->once())
-            ->method('transfer')
-            ->willReturnCallback(static function (ResourceTransferCommand $command): ResourceTransferResult {
-                if ($command->getFrom() !== 'sharedClassUri') {
-                    throw new RuntimeException('Unexpected source class');
+        $root = $this->createClassMock('root');
+        $left = $this->createClassMock('left', [$root], ['root']);
+        $right = $this->createClassMock('right', [$root], ['root']);
+        $this->mockAsyncInstances(['itemL' => [$left], 'itemR' => [$right]]);
+        $sources = [];
+        $this->resourceTransfer->expects($this->exactly(2))->method('transfer')
+            ->willReturnCallback(static function (ResourceTransferCommand $command) use (&$sources) {
+                $sources[] = $command->getFrom();
+                $options = $command->getOptions();
+                foreach ($options[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS] as $id) {
+                    $options[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK]($id);
                 }
-                $callback = $command->getOptions()[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK];
-                $callback('selectedA');
-                $callback('selectedB');
-
-                return new ResourceTransferResult('copiedClassUri');
+                return new ResourceTransferResult('copied');
             });
 
-        $result = $this->sut->copyAllAsync(['selectedA', 'selectedB'], 'destinationClassUri', null);
+        $result = $this->sut->copyAllAsync(['itemL', 'itemR'], 'destination', null);
 
+        $this->assertSame(['left', 'right'], $sources);
         $this->assertSame(2, $result['succeeded']);
-        $this->assertSame([], $result['failures']);
     }
 
     public function testAllFailedStillReportsCounts(): void
