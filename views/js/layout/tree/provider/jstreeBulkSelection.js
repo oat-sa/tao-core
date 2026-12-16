@@ -215,7 +215,6 @@ define([
             var count = _.size(catalog);
             var $host = getSummaryHost();
             var $contentBlock = getContentBlock();
-            var $treeActionBar = getSectionPanel().find('.tree-action-bar');
 
             if (!$host.length) {
                 return;
@@ -224,11 +223,9 @@ define([
             if (count > 0 && !actionContentVisible && !tempContentVisible) {
                 $host.removeClass('hidden');
                 $contentBlock.addClass('bulk-selection-content-hidden');
-                $treeActionBar.addClass('bulk-selection-actions-hidden');
             } else {
                 $host.addClass('hidden');
                 $contentBlock.removeClass('bulk-selection-content-hidden');
-                $treeActionBar.removeClass('bulk-selection-actions-hidden');
             }
         }
 
