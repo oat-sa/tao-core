@@ -76,6 +76,22 @@ define([
         }
     }
 
+    function focusBulkRoot(tree, rootClassUri) {
+        if (!tree) {
+            return;
+        }
+        clearBulkSelection(tree);
+        emptyPanel();
+        const $tree = $(tree);
+        const root = $tree.find('[data-uri]').filter(function () {
+            return $(this).attr('data-uri') === rootClassUri;
+        }).first();
+        const instance = $.tree.reference($tree);
+        if (instance && root.length) {
+            instance.select_branch(root);
+        }
+    }
+
     function createCsrfTaskQueue(queue) {
         return {
             pollAllStop: queue.pollAllStop.bind(queue),
@@ -708,10 +724,10 @@ define([
                 }
 
                 let destinationClass;
+                const actionTree = actionContext.tree || contexts[0].tree;
                 const refreshTree = () => {
-                    const tree = actionContext.tree || contexts[0].tree;
-                    if (tree) {
-                        $(tree).trigger('refresh.taotree', [destinationClass]);
+                    if (actionTree) {
+                        $(actionTree).trigger('refresh.taotree');
                     }
                 };
                 if (isBulk) {
@@ -755,12 +771,15 @@ define([
                                     if (task.id === result.task.id && (task.status === 'completed' || task.status === 'failed')) {
                                         taskQueue.off('multitaskstatuschange', refreshOnCompletion);
                                         taskQueue.off('multitaskadded', refreshOnCompletion);
-                                        refreshTree();
+                                        if (task.status === 'completed') {
+                                            refreshTree();
+                                        }
                                     }
                                 };
                                 taskQueue.on('multitaskstatuschange', refreshOnCompletion);
                                 taskQueue.on('multitaskadded', refreshOnCompletion);
                                 taskQueue.pollAll();
+                                focusBulkRoot(actionTree, rootClassUri);
                                 resolve(destinationClass);
                             });
                         }
@@ -771,8 +790,11 @@ define([
                             feedback().error((report && report.message) || __('Unable to copy the resources'));
                         } else {
                             feedback().success(__('Resources copied'));
+                            if (isBulk) {
+                                focusBulkRoot(actionTree, rootClassUri);
+                            }
+                            refreshTree();
                         }
-                        refreshTree();
                         resolve(destinationClass);
                     })
                     .on('continue', () => {
@@ -924,9 +946,6 @@ define([
             //create the container manually...
             const $container = emptyPanel();
 
-            //backward compatible for jstree
-            const tree = actionContext.tree;
-
             //get the resource provider configured with the action URL
             const resourceProvider = resourceProviderFactory({
                 moveTo: {
@@ -934,19 +953,35 @@ define([
                 }
             });
 
-            if (!_.isArray(actionContext)) {
-                actionContext = [actionContext];
-            }
+            const isBulk = _.isArray(actionContext);
+
+            const contexts = isBulk ? actionContext : [actionContext];
+            //backward compatible for jstree
+            const tree = actionContext.tree || contexts[0].tree;
 
             return new Promise((resolve, reject) => {
-                const rootClassUri = _.map(actionContext, 'rootClassUri').pop();
-                const selectedUri = _.map(actionContext, 'id');
-                const selectedData = _.map(actionContext, a => {
-                    return { id: a.id, signature: a.signature };
-                });
+                const rootClassUri = contexts[0].rootClassUri;
+                const selectedUri = _.map(contexts, 'id');
+                const selectedData = _.map(contexts, a => ({ id: a.id, signature: a.signature }));
+                const classSelections = _.filter(contexts, { type: 'class' });
+                const moveData = _.filter(contexts, item => {
+                    return item.type === 'class' || !_.some(classSelections, selectedClass => {
+                        return item.classUri === selectedClass.id ||
+                            (item.classUri && item.classUri.startsWith(selectedClass.id + '#'));
+                    });
+                }).map(item => ({ id: item.id, signature: item.signature }));
 
-                //set up a destination selector
-                destinationSelectorFactory($container, {
+                const refreshTree = () => {
+                    const selectedTree = tree || contexts[0].tree;
+                    if (selectedTree) {
+                        $(selectedTree).trigger('refresh.taotree');
+                    }
+                };
+
+                let destinationClassUri;
+                let moveTaskButton;
+
+                const selectorOptions = {
                     aclTransferMode: module.config().aclTransferMode,
                     showACL: !!module.config().aclTransferMode,
                     title: __('Move to'),
@@ -955,7 +990,6 @@ define([
                     classUri: rootClassUri,
                     confirm: messages.confirmMove,
                     preventSelection(nodeUri, node, $node) {
-                        //prevent selection on nodes without WRITE permissions
                         if (($node.length && $node.data('access') === 'partial') || $node.data('access') === 'denied') {
                             if (!permissionsManager.hasPermission(nodeUri, 'WRITE')) {
                                 feedback().warning(__('You are not allowed to write in the class %s', node.label), {
@@ -972,7 +1006,6 @@ define([
                             }
                         });
 
-                        //prevent selection on nodes that are already the containers of the resources or the resources themselves
                         if (_.intersection(selectedUri, uriList).length) {
                             feedback().warning(
                                 __('You cannot move the selected resources in the class %s', node.label),
@@ -980,10 +1013,63 @@ define([
                             );
                             return true;
                         }
-
                         return false;
                     }
-                })
+                };
+
+                if (isBulk) {
+                    selectorOptions.taskQueue = createCsrfTaskQueue(taskQueue);
+                    selectorOptions.taskCreationUrl = this.url;
+                    selectorOptions.taskCreationData = function () {
+                        const selection = destinationSelector.resourceSelector.getSelection();
+                        destinationClassUri = _.map(selection, 'uri')[0];
+                        return {
+                            ids: moveData,
+                            destinationClassUri,
+                            aclMode: destinationSelector.getElement().find('input[name="acl-mode"]:checked').val()
+                        };
+                    };
+                }
+
+                //set up a destination selector
+                const destinationSelector = destinationSelectorFactory($container, selectorOptions)
+                    .on('render', function () {
+                        if (isBulk) {
+                            moveTaskButton = this.taskCreationButton;
+                            moveTaskButton
+                                .on('enqueued', result => {
+                                    const refreshOnCompletion = task => {
+                                        if (
+                                            task.id === result.task.id &&
+                                            (task.status === 'completed' || task.status === 'failed')
+                                        ) {
+                                            taskQueue.off('multitaskstatuschange', refreshOnCompletion);
+                                            taskQueue.off('multitaskadded', refreshOnCompletion);
+                                            if (task.status === 'completed') {
+                                                refreshTree();
+                                            }
+                                        }
+                                    };
+                                    taskQueue.on('multitaskstatuschange', refreshOnCompletion);
+                                    taskQueue.on('multitaskadded', refreshOnCompletion);
+                                    taskQueue.pollAll();
+                                    focusBulkRoot(tree, rootClassUri);
+                                    resolve(destinationClassUri);
+                                })
+                                .on('finished', result => {
+                                    const report = result.task && result.task.report;
+                                    if (result.task.status === 'failed' || (report && report.type === 'error')) {
+                                        feedback().error((report && report.message) || __('Unable to move the resources'));
+                                    } else {
+                                        feedback().success(__('Resources moved'));
+                                        focusBulkRoot(tree, rootClassUri);
+                                        refreshTree();
+                                    }
+                                    resolve(destinationClassUri);
+                                })
+                                .on('error', reject);
+                        }
+                    })
                     .on('query', function onQuery(params) {
                         //asks only classes
                         params.classOnly = true;
@@ -997,6 +1083,12 @@ define([
                     })
                     .on('select', function onSelect(destinationClassUri, aclTransferMode) {
                         if (!_.isEmpty(destinationClassUri)) {
+                            if (isBulk) {
+                                this.disable();
+                                moveTaskButton.createTask();
+                                return;
+                            }
+
                             this.disable();
 
                             resourceProvider
