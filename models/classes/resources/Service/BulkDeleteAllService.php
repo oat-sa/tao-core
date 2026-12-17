@@ -24,6 +24,7 @@ namespace oat\tao\model\resources\Service;
 
 use common_exception_Unauthorized;
 use InvalidArgumentException;
+use Throwable;
 use oat\generis\model\data\Ontology;
 use oat\generis\model\resource\Contract\ResourceDeleterInterface;
 use oat\tao\model\accessControl\PermissionChecker;
