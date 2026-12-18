@@ -25,25 +25,44 @@ namespace oat\tao\model\task;
 use oat\oatbox\extension\AbstractAction;
 use oat\oatbox\reporting\Report;
 use oat\tao\model\resources\Service\BulkDeleteAllService;
+use oat\tao\model\taskQueue\Task\TaskAwareInterface;
+use oat\tao\model\taskQueue\Task\TaskAwareTrait;
 use Throwable;
 
-class BulkDeleteAll extends AbstractAction
+/**
+ * Task action that executes one batch of resource deletions.
+ */
+class BulkDeleteResources extends AbstractAction implements TaskAwareInterface
 {
-    public const PARAM_IDS = 'ids';
-    public const PARAM_CLASS_IDS = 'classIds';
+    use TaskAwareTrait;
 
+    /**
+     * Execute the current resource deletion batch.
+     *
+     * @param array<string,mixed>|BulkDeleteResourcesParams $params
+     */
     public function __invoke($params): Report
     {
         try {
-            return $this->createReport($this->getBulkDeleteAllService()->deleteAll(
-                $params[self::PARAM_IDS],
-                $params[self::PARAM_CLASS_IDS] ?? []
-            ));
+            $taskParams = BulkDeleteResourcesParams::fromArray(
+                $params instanceof BulkDeleteResourcesParams ? $params->getArrayCopy() : $params
+            );
+            $result = $this->getBulkDeleteAllService()->deleteResources(
+                $taskParams->getResourceIds(),
+                $taskParams->getResourcePayloads()
+            );
+
+            return $this->createReport($result);
         } catch (Throwable $exception) {
             return Report::createError(__('Failed to delete resources: %s', $exception->getMessage()));
         }
     }
 
+    /**
+     * Create a task report from deletion result counters and failures.
+     *
+     * @param array{processed:int,succeeded:int,failed:int,failures:array<int,array{id:string,message:string}>} $result
+     */
     private function createReport(array $result): Report
     {
         $message = __('Deleted %d of %d resources.', $result['succeeded'], $result['processed']);
@@ -55,6 +74,9 @@ class BulkDeleteAll extends AbstractAction
         return $report;
     }
 
+    /**
+     * Get the bulk delete service from the PSR container.
+     */
     private function getBulkDeleteAllService(): BulkDeleteAllService
     {
         return $this->getServiceManager()->getContainer()->get(BulkDeleteAllService::class);

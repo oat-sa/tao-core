@@ -508,7 +508,7 @@ define([
                             }
                         };
                         const refreshTreeOnCompletion = task => {
-                            if (task.status === 'completed' || task.status === 'failed') {
+                            if (task.status === 'completed') {
                                 completedTaskIds[task.id] = true;
                             }
                             if (task.id === taskId && completedTaskIds[task.id]) {
@@ -540,9 +540,10 @@ define([
                                     feedback().error((report && report.message) || __('Unable to delete the selected resources'));
                                 } else {
                                     feedback().success(__('Resources deleted'));
+                                    completedTaskIds[taskId] = true;
+                                    refreshTree();
                                 }
                                 taskQueue.off('multitaskstatuschange', refreshTreeOnCompletion);
-                                refreshTree();
                                 resolveWithoutRefreshing();
                             })
                             .on('error', error => {
