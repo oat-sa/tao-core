@@ -479,7 +479,7 @@ define([
                 this.selected.panel.removeClass('content-panel');
             }
 
-            this.selected.panel.empty().load(url, data, function(response){
+            this.selected.panel.empty().load(url, data, function(response, status, xhr){
 
                 /**
                  * Section content has been loaded
@@ -490,7 +490,7 @@ define([
                 self.scope.trigger('load.section', [self.selected, response]);
 
                 if (_.isFunction(loaded)) {
-                    loaded();
+                    loaded(response, status, xhr);
                 }
             });
 

@@ -77,25 +77,38 @@ class tao_models_classes_export_RdfExporter extends Configurable implements tao_
      */
     public function export($formValues, $destination)
     {
-        if (isset($formValues['filename'], $formValues['resource'])) {
-            $class = new core_kernel_classes_Class($formValues['resource']);
-            $adapter = new tao_helpers_data_GenerisAdapterRdf();
-            $rdf = $adapter->export($class);
+        $rdf = '';
+        $resources = [];
 
-            if (!empty($rdf)) {
-                $name = $formValues['filename'] . '_' . time() . '.rdf';
-                $path = tao_helpers_File::concat([$destination, $name]);
-
-                if (!tao_helpers_File::securityCheck($path, true)) {
-                    throw new Exception('Unauthorized file name');
-                }
-
-                if (file_put_contents($path, $rdf)) {
-                    $this->getEventManager()->trigger(new RdfExportEvent($class));
-
-                    return $path;
-                }
+        if (isset($formValues['filename'], $formValues['instances']) && is_array($formValues['instances'])) {
+            foreach ($formValues['instances'] as $uri) {
+                $resources[] = new core_kernel_classes_Resource((string)$uri);
             }
+
+            $rdf = $this->getRdfString($resources);
+        } elseif (isset($formValues['filename'], $formValues['resource'])) {
+            $resources[] = new core_kernel_classes_Class($formValues['resource']);
+            $adapter = new tao_helpers_data_GenerisAdapterRdf();
+            $rdf = $adapter->export($resources[0]);
+        }
+
+        if (empty($rdf) || empty($resources)) {
+            return '';
+        }
+
+        $name = $formValues['filename'] . '_' . time() . '.rdf';
+        $path = tao_helpers_File::concat([$destination, $name]);
+
+        if (!tao_helpers_File::securityCheck($path, true)) {
+            throw new Exception('Unauthorized file name');
+        }
+
+        if (file_put_contents($path, $rdf)) {
+            foreach ($resources as $resource) {
+                $this->getEventManager()->trigger(new RdfExportEvent($resource));
+            }
+
+            return $path;
         }
 
         return '';
@@ -109,11 +122,10 @@ class tao_models_classes_export_RdfExporter extends Configurable implements tao_
      */
     public function getRdfString($instances)
     {
-        $api = core_kernel_impl_ApiModelOO::singleton();
         $rdf = '';
         $xmls = [];
         foreach ($instances as $instance) {
-            $xmls[] = $api->getResourceDescriptionXML($instance->getUri());
+            $xmls[] = $this->getResourceDescriptionXML($instance->getUri());
         }
 
         if (count($xmls) === 1) {
@@ -147,5 +159,56 @@ class tao_models_classes_export_RdfExporter extends Configurable implements tao_
         }
 
         return $rdf;
+    }
+
+    /**
+     * Serializes a single resource description, promoting https:// object
+     * references to rdf:resource attributes.
+     *
+     * The core ApiModelOO serializer only recognizes http:// references as
+     * rdf:resource attributes; https:// ones would otherwise be emitted as
+     * literal CDATA text. The generated description is post-processed here so
+     * both schemes serialize the same way, without patching the core
+     * serializer itself.
+     *
+     * @param string $uri
+     * @return string
+     */
+    private function getResourceDescriptionXML($uri)
+    {
+        $xml = core_kernel_impl_ApiModelOO::singleton()->getResourceDescriptionXML($uri);
+        if ($xml === '' || strpos($xml, 'https://') === false) {
+            return $xml;
+        }
+
+        $dom = new DOMDocument();
+        if (!$dom->loadXML($xml)) {
+            return $xml;
+        }
+
+        foreach ($dom->getElementsByTagName('*') as $node) {
+            if ($node->hasAttribute('rdf:resource') || $node->childNodes->length === 0) {
+                continue;
+            }
+
+            $text = '';
+            foreach ($node->childNodes as $child) {
+                if ($child->nodeType !== XML_TEXT_NODE && $child->nodeType !== XML_CDATA_SECTION_NODE) {
+                    //mixed content is not a plain object reference
+                    continue 2;
+                }
+                $text .= $child->textContent;
+            }
+
+            //same reference shape the core serializer accepts for http://
+            if (preg_match('/^https?:\/\/(.*)#[a-zA-Z1-9]*/', $text)) {
+                $node->setAttribute('rdf:resource', $text);
+                while ($node->firstChild !== null) {
+                    $node->removeChild($node->firstChild);
+                }
+            }
+        }
+
+        return $dom->saveXML();
     }
 }

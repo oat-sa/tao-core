@@ -29,6 +29,11 @@ use oat\oatbox\event\EventManager;
 use oat\oatbox\filesystem\FileSystemService;
 use oat\tao\model\resources\Service\ClassMover;
 use oat\tao\model\resources\Service\InstanceCopier;
+use oat\tao\model\resources\Service\BulkInstanceCopyService;
+use oat\tao\model\resources\Service\BulkMoveAllService;
+use oat\tao\model\resources\Service\BulkDeleteAllService;
+use oat\generis\model\resource\Service\ResourceDeleter;
+use oat\tao\model\resources\Service\ClassDeleter;
 use oat\tao\model\resources\Service\ClassCopierProxy;
 use oat\tao\model\resources\Service\ClassMetadataMapper;
 use oat\tao\model\resources\Service\ClassMetadataCopier;
@@ -40,8 +45,12 @@ use oat\tao\model\resources\Service\RootClassesListService;
 use oat\generis\model\fileReference\FileReferenceSerializer;
 use oat\tao\model\resources\Specification\RootClassSpecification;
 use oat\generis\model\DependencyInjection\ContainerServiceProviderInterface;
+use oat\oatbox\log\LoggerService;
 use oat\tao\model\TaoOntology;
 use oat\tao\model\Translation\Service\TranslationMoveService;
+use oat\tao\model\security\SignatureValidator;
+use oat\tao\model\accessControl\PermissionChecker;
+use oat\tao\model\taskQueue\QueueDispatcherInterface;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
@@ -170,6 +179,46 @@ class CopierServiceProvider implements ContainerServiceProviderInterface
                     service(ClassMover::class),
                     service(InstanceMover::class),
                     service(Ontology::SERVICE_ID),
+                ]
+            );
+
+        $services
+            ->set(BulkInstanceCopyService::class, BulkInstanceCopyService::class)
+            ->public()
+            ->args(
+                [
+                    service(ResourceTransferProxy::class),
+                    service(Ontology::SERVICE_ID),
+                    service(LoggerService::SERVICE_ID),
+                    service(RootClassesListService::class),
+                ]
+            );
+
+        $services->set(SignatureValidator::class, SignatureValidator::class);
+
+        $services
+            ->set(BulkMoveAllService::class, BulkMoveAllService::class)
+            ->public()
+            ->args(
+                [
+                    service(QueueDispatcherInterface::SERVICE_ID),
+                    service(PermissionChecker::class),
+                    service(SignatureValidator::class),
+                    service(Ontology::SERVICE_ID),
+                    service(ResourceTransferProxy::class),
+                    service(LoggerService::SERVICE_ID),
+                ]
+            );
+
+        $services
+            ->set(BulkDeleteAllService::class, BulkDeleteAllService::class)
+            ->public()
+            ->args(
+                [
+                    service(QueueDispatcherInterface::SERVICE_ID),
+                    service(Ontology::SERVICE_ID),
+                    service(ClassDeleter::class),
+                    service(ResourceDeleter::class),
                 ]
             );
     }

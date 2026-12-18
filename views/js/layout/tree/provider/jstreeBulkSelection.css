@@ -126,7 +126,7 @@
     padding: 0 0 20px;
 }
 
-.bulk-selection-summary-host .selection-summary-classes {
+.bulk-selection-summary-host .selection-summary-classes.has-individual-items {
     border-bottom: 1px solid var(--section-border-color, #ddd);
 }
 
@@ -164,25 +164,35 @@
 }
 
 .bulk-selection-summary-host.resource-selection-summary .resource-list {
-    padding-left: 15px;
+    padding-left: 0;
+    list-style: none !important;
+}
+
+.bulk-selection-summary-host.resource-selection-summary .resource-list > ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
 }
 
 .bulk-selection-summary-host.resource-selection-summary .resource-list li {
     height: auto;
     border: 0;
+    list-style: none !important;
 }
 
 .bulk-selection-summary-host.resource-selection-summary .resource-list li a {
     display: flex;
     align-items: flex-start;
     min-height: 0;
-    padding: 4px 0;
+    padding: 4px 0 4px 4px;
     white-space: normal;
 }
 
 .bulk-selection-summary-host .resource-list li a > [class*='icon-'] {
-    flex: 0 0 auto;
+    flex: 0 0 14px;
     margin-right: 8px;
+    line-height: 19.6px;
+    text-align: center;
 }
 
 .bulk-selection-summary-host .selection-summary-item-text {
@@ -199,6 +209,13 @@
 .bulk-selection-summary-host .selection-summary-item-class {
     font-size: 11px;
     opacity: 0.6;
+}
+
+.bulk-selection-summary-host .selection-summary-class-count {
+    margin-left: auto;
+    padding-left: 12px;
+    color: #777;
+    white-space: nowrap;
 }
 
 .bulk-selection-summary-host.resource-selection-summary .selection-summary-classes .icon-folder {
