@@ -1051,20 +1051,19 @@ define([
 
             switch (getSectionId()) {
                 case 'manage_items':
-                    resourceCount = selection.total === 1 ? __('%d item', selection.total) : __('%d items', selection.total);
+                    resourceCount = __.p('%d item', '%d items', selection.total);
                     break;
                 case 'manage_tests':
-                    resourceCount = selection.total === 1 ? __('%d test', selection.total) : __('%d tests', selection.total);
+                    resourceCount = __.p('%d test', '%d tests', selection.total);
                     break;
                 case 'media_manager':
                     resourceCount = __('%d media', selection.total);
                     break;
                 default:
-                    resourceCount = selection.total === 1 ? __('%d resource', selection.total) : __('%d resources', selection.total);
+                    resourceCount = __.p('%d resource', '%d resources', selection.total);
             }
             $host.find('.selection-summary-count').text(classes.length
-                ? __('%s and %s', resourceCount, classes.length === 1
-                    ? __('%d class', classes.length) : __('%d classes', classes.length))
+                ? __('%s and %s', resourceCount, __.p('%d class', '%d classes', classes.length))
                 : resourceCount);
             $host.find('.selection-summary-classes-title').text(__('Classes (%d)', classes.length));
             $host.find('.selection-summary-title').text(getIndividualTitle(individualItems.length));

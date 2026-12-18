@@ -93,8 +93,8 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
     public function transfer(ResourceTransferCommand $command): ResourceTransferResult
     {
         $class = $this->ontology->getClass($command->getFrom());
-        $this->prepareSourceTree($class);
         $destinationClass = $this->ontology->getClass($command->getTo());
+        $this->prepareSourceTree($class, $destinationClass);
         $selectedInstanceUris = $command->getOptions()[ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS] ?? null;
         $instanceCopyCallback = $command->getOptions()[ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK] ?? null;
         $newClass = $this->doCopy(
@@ -119,7 +119,7 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
         core_kernel_classes_Class $class,
         core_kernel_classes_Class $destinationClass
     ): core_kernel_classes_Class {
-        $this->prepareSourceTree($class);
+        $this->prepareSourceTree($class, $destinationClass);
 
         return $this->doCopy($class, $destinationClass);
     }
@@ -202,13 +202,17 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
      * Reset state and snapshot the source before the destination tree is modified.
      *
      * @param core_kernel_classes_Class $class Root of the source tree.
+     * @param core_kernel_classes_Class $destinationClass Destination parent class.
      * @return void
      */
-    private function prepareSourceTree(core_kernel_classes_Class $class): void
-    {
+    private function prepareSourceTree(
+        core_kernel_classes_Class $class,
+        core_kernel_classes_Class $destinationClass
+    ): void {
         $this->sourceTree = [];
         $this->copiedClasses = [];
         $this->assertionCompleted = false;
+        $this->assertInSameRootClass($class, $destinationClass);
         $this->snapshotSourceTree($class);
     }
 
