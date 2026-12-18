@@ -285,9 +285,6 @@ define([
         }
 
         function emitChange(userDriven) {
-            if (actionManagerRef && _.isEmpty(catalog)) {
-                actionManagerRef.updateContext({});
-            }
             if ($clearControl) {
                 $clearControl.prop('hidden', _.isEmpty(catalog));
             }

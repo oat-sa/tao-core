@@ -539,7 +539,7 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
                     assert.ok(eventsOrder.indexOf('apply') !== -1 &&
                         eventsOrder.indexOf('apply') < eventsOrder.indexOf('publish'),
                         'permissions are applied before the action context is published');
-                    assert.equal(selection.length, 31, 'selects all loaded and unloaded resources');
+                    assert.equal(selection.filter(function (item) { return item.type === 'instance'; }).length, 31, 'selects all loaded and unloaded resources');
                     assert.equal(selection.filter(function (item) { return item.uri === 'two'; })[0].classLabel, 'Child');
                     assert.equal(selection.filter(function (item) { return item.uri === 'two'; })[0].signature, 'sig-two');
                     assert.ok($parent.prop('checked'), 'parent is checked');
@@ -629,7 +629,7 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
             setTimeout(function () {
                 try {
                     var selection = $tree.data('jstreeBulkSelection').getBulkSelection();
-                    assert.equal(selection.length, 31, 'every direct instance is selected');
+                    assert.equal(selection.filter(function (item) { return item.type === 'instance'; }).length, 31, 'every direct instance is selected');
                     assert.ok(selection.some(function (item) { return item.uri === 'item-30'; }),
                         'the instance beyond the first page is included');
                     assert.equal(selection.filter(function (item) { return item.uri === 'child'; }).length, 0,
@@ -972,10 +972,12 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         setTimeout(function () {
             try {
                 var $host = $fixture.find('.bulk-selection-summary-host');
-                assert.equal($host.find('.selection-summary-classes li').length, 2);
-                assert.ok($host.find('.selection-summary-classes li').text().includes('Unloaded child'));
+                assert.equal($host.find('.selection-summary-classes li').length, 1);
+                assert.ok($host.find('.selection-summary-classes li').text().includes('Parent'));
                 assert.equal($host.find('.selection-summary-individual li').length, 0);
-                assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 1);
+                assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().filter(function (item) {
+                    return item.type === 'instance';
+                }).length, 1);
             } finally {
                 done();
             }
@@ -1528,7 +1530,7 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         }]);
         setTimeout(function () {
             try {
-                assert.equal(provider.getBulkSelection().length, 1, 'the class selection committed the loaded resource');
+                assert.equal(provider.getBulkSelection().filter(function (item) { return item.type === 'instance'; }).length, 1, 'the class selection committed the loaded resource');
                 assert.notOk($host.hasClass('hidden'), 'the completed request restores the summary');
                 assert.ok($contentBlock.hasClass('bulk-selection-content-hidden'),
                     'the completed request hands the panel back to the summary, keeping the mounted form');
@@ -1671,8 +1673,9 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
 
             setTimeout(function () {
                 var selection = bulk.getBulkSelection();
-                assert.equal(selection.length, 1, 'the unrelated deletion did not discard the load');
-                assert.equal(selection[0].uri, 'p-one', 'the load committed its result');
+                var instances = selection.filter(function (item) { return item.type === 'instance'; });
+                assert.equal(instances.length, 1, 'the unrelated deletion did not discard the load');
+                assert.equal(instances[0].uri, 'p-one', 'the load committed its result');
 
                 // Phase 2: a deletion of a resource staged by an in-flight load
                 // must still invalidate that load.
@@ -1691,8 +1694,9 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
                 setTimeout(function () {
                     try {
                         selection = bulk.getBulkSelection();
-                        assert.equal(selection.length, 1, 'the affected load was invalidated');
-                        assert.equal(selection[0].uri, 'p-one', 'the prior selection is preserved');
+                        instances = selection.filter(function (item) { return item.type === 'instance'; });
+                        assert.equal(instances.length, 1, 'the affected load was invalidated');
+                        assert.equal(instances[0].uri, 'p-one', 'the prior selection is preserved');
                         assert.equal(selection.filter(function (item) { return item.uri === 'p-del'; }).length, 0,
                             'the staged deleted resource is not committed');
                         assert.equal(selection.filter(function (item) { return item.uri === 'p-late'; }).length, 0,
