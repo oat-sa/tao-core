@@ -66,11 +66,19 @@ class tao_actions_Notification extends \tao_actions_CommonModule
              */
             $notificationService = $this->getServiceLocator()->get(NotificationServiceInterface::SERVICE_ID);
             try {
-                $list = $notificationService->getNotification($id);
+                $notification = $notificationService->getNotification($id);
+            } catch (common_exception_NotFound) {
+                $notification = null;
             } catch (NotListedNotification $e) {
                 return $this->returnError($e->getUserMessage());
             }
-            return $this->returnJson($list);
+
+            $user = $this->getUserService()->getCurrentUser();
+            if ($notification === null || $notification->getRecipient() !== $user?->getUri()) {
+                return $this->getPsrResponse()->withStatus(404);
+            }
+
+            return $this->returnJson($notification);
         }
         return $this->returnError(__('require notification ID'));
     }
