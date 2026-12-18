@@ -22,217 +22,345 @@ declare(strict_types=1);
 
 namespace oat\tao\model\resources\Service;
 
-use common_exception_Unauthorized;
 use InvalidArgumentException;
 use Throwable;
 use oat\generis\model\data\Ontology;
 use oat\generis\model\resource\Contract\ResourceDeleterInterface;
-use oat\tao\model\accessControl\PermissionChecker;
 use oat\tao\model\resources\Contract\ClassDeleterInterface;
 use oat\tao\model\resources\Exception\ClassDeletionException;
 use oat\tao\model\resources\Exception\PartialClassDeletionException;
-use oat\tao\model\security\SecurityException;
-use oat\tao\model\security\SignatureValidator;
-use oat\tao\model\task\BulkDeleteAll;
+use oat\tao\model\task\BulkDeleteResources;
+use oat\tao\model\task\BulkDeleteResourcesParams;
+use oat\tao\model\task\BulkDeleteClasses;
+use oat\tao\model\task\BulkDeleteClassesParams;
 use oat\tao\model\taskQueue\QueueDispatcherInterface;
 use oat\tao\model\taskQueue\Task\TaskInterface;
 
+/**
+ * Queues and executes bulk resource and selected-class deletion batches.
+ */
 class BulkDeleteAllService
 {
+    /**
+     * Maximum number of resources deleted by a single task.
+     */
+    public const RESOURCE_TASK_BATCH_SIZE = 50;
+
+    /**
+     * Maximum number of classes deleted by a single task.
+     */
+    public const CLASS_TASK_BATCH_SIZE = 5;
+
     private QueueDispatcherInterface $queueDispatcher;
-    private PermissionChecker $permissionChecker;
-    private SignatureValidator $signatureValidator;
     private Ontology $ontology;
     private ClassDeleterInterface $classDeleter;
     private ResourceDeleterInterface $resourceDeleter;
 
     public function __construct(
         QueueDispatcherInterface $queueDispatcher,
-        PermissionChecker $permissionChecker,
-        SignatureValidator $signatureValidator,
         Ontology $ontology,
         ClassDeleterInterface $classDeleter,
         ResourceDeleterInterface $resourceDeleter
     ) {
         $this->queueDispatcher = $queueDispatcher;
-        $this->permissionChecker = $permissionChecker;
-        $this->signatureValidator = $signatureValidator;
         $this->ontology = $ontology;
         $this->classDeleter = $classDeleter;
         $this->resourceDeleter = $resourceDeleter;
     }
 
     /**
-     * Validate selected resources and queue their deletion.
+     * Queue resource and fully selected class deletion tasks.
+     *
+     * Resources belonging to fully selected leaf classes are removed from
+     * resource deletion batches and handled by class deletion tasks.
      *
      * @throws InvalidArgumentException
-     * @throws common_exception_Unauthorized
-     * @throws SecurityException
      */
-    public function queue(mixed $items, mixed $classes, string $rootClassUri): TaskInterface
+    public function queue(mixed $resources, mixed $classes, string $rootClassUri): TaskInterface
     {
-        $ids = $this->validateItems($items, $rootClassUri);
-        $classIds = $this->validateEmptyClassCandidates($classes, $ids, $rootClassUri);
-
-        return $this->queueDispatcher->createTask(
-            new BulkDeleteAll(),
-            [
-                BulkDeleteAll::PARAM_IDS => $ids,
-                BulkDeleteAll::PARAM_CLASS_IDS => $classIds,
-            ],
-            __('Deleting %d resources', count($ids))
+        $submittedResourceIds = $this->extractQueueIds($resources);
+        $classPayloads = $classes === null ? [] : $classes;
+        $classIds = is_array($classPayloads) ? $this->extractQueueIds($classPayloads) : [];
+        $classIds = array_values(array_unique($classIds));
+        $resourceIds = $this->filterResourcesIncludedInFullySelectedClasses(
+            $submittedResourceIds,
+            $classIds
         );
+
+        $resourceBatches = array_chunk(
+            is_array($resources) ? array_filter(
+                $resources,
+                static fn (array $resource): bool => in_array($resource['id'], $resourceIds, true)
+            ) : [],
+            self::RESOURCE_TASK_BATCH_SIZE
+        );
+        $classPayloadsById = is_array($classPayloads)
+            ? array_combine(
+                array_map(static fn (array $class): string => $class['id'], $classPayloads),
+                $classPayloads
+            )
+            : [];
+        $classBatches = array_chunk(
+            array_values(array_intersect_key(
+                $classPayloadsById,
+                array_fill_keys($classIds, true)
+            )),
+            self::CLASS_TASK_BATCH_SIZE
+        );
+
+        $firstTask = null;
+        $resourceParent = null;
+        foreach ($resourceBatches as $resourceBatch) {
+            $resourceTask = $this->queueResourceDeletion(
+                array_map(static fn (array $resource): string => $resource['id'], $resourceBatch),
+                $resourceBatch,
+                $resourceParent,
+                $rootClassUri
+            );
+            $firstTask ??= $resourceTask;
+            $resourceParent = $resourceTask;
+        }
+
+        $classParent = null;
+        foreach ($classBatches as $classBatch) {
+            $classTask = $this->queueClassDeletion(
+                array_map(static fn (array $class): string => $class['id'], $classBatch),
+                $classBatch,
+                $classParent,
+                $rootClassUri
+            );
+            $firstTask ??= $classTask;
+            $classParent = $classTask;
+        }
+
+        return $firstTask;
     }
 
     /**
-     * @param string[] $ids
+     * Queue one batch of resource deletions as a task.
+     *
+     * @param string[] $resourceIds
+     * @param array<int, array{id:string,signature:string}> $resourcePayloads
+     */
+    public function queueResourceDeletion(
+        array $resourceIds,
+        array $resourcePayloads,
+        ?TaskInterface $parent,
+        string $rootClassUri
+    ): TaskInterface {
+        $task = $this->queueDispatcher->createTask(
+            new BulkDeleteResources(),
+            [
+                BulkDeleteResourcesParams::PARAM_RESOURCE_IDS => $resourceIds,
+                BulkDeleteResourcesParams::PARAM_RESOURCE_PAYLOADS => $resourcePayloads,
+                BulkDeleteResourcesParams::PARAM_ROOT_CLASS_URI => $rootClassUri,
+            ],
+            __('Deleting resources'),
+            $parent
+        );
+        if ($parent !== null) {
+            $parent->addChildId($task->getId());
+        }
+
+        return $task;
+    }
+
+    /**
+     * Queue selected class deletion as a child task.
+     *
+     * @param string[] $classIds
+     * @param array<int, array{id:string,signature:string}> $classPayloads
+     */
+    public function queueClassDeletion(
+        array $classIds,
+        array $classPayloads = [],
+        ?TaskInterface $parent = null,
+        string $rootClassUri = ''
+    ): TaskInterface {
+        $task = $this->queueDispatcher->createTask(
+            new BulkDeleteClasses(),
+            [
+                BulkDeleteClassesParams::PARAM_CLASS_IDS => $classIds,
+                BulkDeleteClassesParams::PARAM_CLASS_PAYLOADS => $classPayloads,
+                BulkDeleteClassesParams::PARAM_ROOT_CLASS_URI => $rootClassUri,
+            ],
+            __('Deleting classes'),
+            $parent
+        );
+        if ($parent !== null) {
+            $parent->addChildId($task->getId());
+        }
+
+        return $task;
+    }
+
+    /**
+     * Delete a prebuilt batch of resources.
+     *
+     * @param string[] $resourceIds
+     * @param array<int, array{id:string,signature:string}>|null $resourcePayloads
      * @return array{processed:int,succeeded:int,failed:int,failures:array<int,array{id:string,message:string}>}
      */
-    public function deleteAll(array $ids, array $classIds = []): array
+    public function deleteResources(array $resourceIds, mixed $resourcePayloads = null): array
     {
         $deleted = 0;
         $failures = [];
 
-        foreach ($ids as $id) {
+        foreach ($resourceIds as $resourceId) {
             try {
-                $this->deleteResource((string) $id);
+                $this->deleteResource((string) $resourceId);
                 $deleted++;
             } catch (ClassDeletionException | PartialClassDeletionException $exception) {
-                $failures[] = ['id' => (string) $id, 'message' => $exception->getUserMessage()];
+                $failures[] = ['id' => (string) $resourceId, 'message' => $exception->getUserMessage()];
             } catch (Throwable $exception) {
-                $failures[] = ['id' => (string) $id, 'message' => $exception->getMessage()];
+                $failures[] = ['id' => (string) $resourceId, 'message' => $exception->getMessage()];
             }
         }
 
-        $this->deleteEmptyClasses($classIds, $failures);
-
         return [
-            'processed' => count($ids),
+            'processed' => count($resourceIds),
             'succeeded' => $deleted,
             'failed' => count($failures),
             'failures' => $failures,
         ];
     }
 
-    private function validateItems(mixed $items, string $rootClassUri): array
+    /**
+     * Delete a prebuilt batch of selected classes.
+     *
+     * @param string[] $classIds
+     * @param array<int, array{id:string,signature:string}>|null $classPayloads
+     * @return array{processed:int,succeeded:int,failed:int,failures:array<int,array{id:string,message:string}>}
+     */
+    public function deleteClasses(array $classIds, mixed $classPayloads = null): array
     {
-        if (!is_array($items) || $items === []) {
-            throw new InvalidArgumentException(__('Resource ids must be specified.'));
-        }
+        $deleted = 0;
+        $failures = [];
+        $this->deleteSelectedClasses($classIds, $deleted, $failures);
 
-        $ids = $this->extractIds($items);
-        $this->signatureValidator->checkSignatures($items);
-        $this->validateRootMembership($ids, $rootClassUri);
-        $this->validateWriteAccess($ids);
-
-        return $ids;
+        return [
+            'processed' => count($classIds),
+            'succeeded' => $deleted,
+            'failed' => count($failures),
+            'failures' => $failures,
+        ];
     }
 
-    private function validateEmptyClassCandidates(mixed $classes, array $ids, string $rootClassUri): array
+    /**
+     * @param string[] $classIds
+     * @return array{0:string[],1:string[]}
+     */
+    private function splitClassBatches(array $classIds): array
     {
-        if ($classes === null || $classes === []) {
-            return [];
-        }
-        if (!is_array($classes)) {
-            throw new InvalidArgumentException(__('Class ids must be specified.'));
+        if ($classIds === []) {
+            return [[], []];
         }
 
-        $classIds = array_values(array_unique($this->extractIds($classes)));
-        $this->signatureValidator->checkSignatures($classes);
-        $this->validateRootMembership($classIds, $rootClassUri);
-        $this->validateWriteAccess($classIds);
+        $batches = array_chunk($classIds, self::CLASS_TASK_BATCH_SIZE);
+        $firstBatch = array_shift($batches);
 
-        return $this->filterFullySelectedLeafClasses($classIds, $ids);
+        return [$firstBatch, array_merge(...$batches)];
     }
 
-    private function filterFullySelectedLeafClasses(array $classIds, array $ids): array
-    {
-        $selectedIds = array_fill_keys($ids, true);
-        $selectedClassIds = array_fill_keys($ids, true);
-        $eligibleClassIds = [];
+    /**
+     * Remove resources contained by selected classes from resource deletion.
+     *
+     * @param string[] $resourceIds
+     * @param string[] $classIds
+     * @return string[]
+     */
+    private function filterResourcesIncludedInFullySelectedClasses(
+        array $resourceIds,
+        array $classIds
+    ): array {
+        $notIncludedInClassIds = array_fill_keys($resourceIds, true);
 
         foreach ($classIds as $classId) {
-            if (isset($selectedClassIds[$classId])) {
-                continue;
-            }
-
             $class = $this->ontology->getClass($classId);
-            if ($class->getSubClasses() !== []) {
-                continue;
-            }
-
-            $instances = $class->getInstances(false);
-            if ($instances === []) {
-                continue;
-            }
-
-            $allInstancesSelected = true;
-            foreach ($instances as $instance) {
-                if (!isset($selectedIds[$instance->getUri()])) {
-                    $allInstancesSelected = false;
-                    break;
-                }
-            }
-
-            if ($allInstancesSelected) {
-                $eligibleClassIds[] = $classId;
+            foreach ($class->getInstances(false) as $instance) {
+                unset($notIncludedInClassIds[$instance->getUri()]);
             }
         }
 
-        return $eligibleClassIds;
+        return array_keys($notIncludedInClassIds);
     }
 
-    private function deleteEmptyClasses(array $classIds, array &$failures): void
+    /**
+     * Delete selected classes and collect per-class failures.
+     *
+     * @param string[] $classIds
+     * @param array<int, array{id:string,message:string}> $failures
+     */
+    private function deleteSelectedClasses(array $classIds, int &$deleted, array &$failures): void
     {
         foreach ($classIds as $classId) {
             try {
                 $class = $this->ontology->getClass($classId);
-                if ($class->getInstances(false) !== [] || $class->getSubClasses() !== []) {
+                if (!$class->exists()) {
+                    $deleted++;
                     continue;
                 }
 
                 $this->classDeleter->delete($class);
+                $deleted++;
             } catch (ClassDeletionException | PartialClassDeletionException $exception) {
-                $failures[] = ['id' => $classId, 'message' => $exception->getUserMessage()];
+                $failures[] = [
+                    'id' => $classId,
+                    'message' => $exception->getMessage() . ' [' . get_class($exception) . ']'
+                ];
             } catch (Throwable $exception) {
                 $failures[] = ['id' => $classId, 'message' => $exception->getMessage()];
             }
         }
     }
 
+    /**
+     * Extract IDs and signatures from resource or class payloads.
+     *
+     * @param array<int, array{id:string,signature:string}> $items
+     * @return string[]
+     */
     private function extractIds(array $items): array
     {
-        $ids = [];
+        $resourceIds = [];
         foreach ($items as $item) {
             if (!is_array($item) || !isset($item['id'], $item['signature']) || !is_string($item['id'])) {
                 throw new InvalidArgumentException(__('Resource ids and signatures must be specified.'));
             }
-            $ids[] = $item['id'];
+            $resourceIds[] = $item['id'];
         }
 
-        return $ids;
+        return $resourceIds;
     }
 
-    private function validateRootMembership(array $ids, string $rootClassUri): void
+    /**
+     * Extract IDs from queue payloads without performing signature validation.
+     *
+     * @return string[]
+     */
+    private function extractQueueIds(mixed $items): array
     {
-        $rootClass = $this->ontology->getClass($rootClassUri);
-        foreach ($ids as $id) {
-            $resource = $this->ontology->getResource($id);
-            if ($resource->isClass()) {
-                $resourceClass = $this->ontology->getClass($id);
-                $belongsToRoot = $resourceClass->isSubClassOf($rootClass) || $resourceClass->equals($rootClass);
-            } else {
-                $belongsToRoot = $resource->isInstanceOf($rootClass);
-            }
-
-            if (!$belongsToRoot) {
-                throw new SecurityException(
-                    sprintf('Security issue: resource %s is not within root class %s', $id, $rootClassUri)
-                );
-            }
+        if (!is_array($items)) {
+            throw new InvalidArgumentException(__('Resource ids must be specified.'));
         }
+        if ($items === []) {
+            return [];
+        }
+
+        $resourceIds = [];
+        foreach ($items as $item) {
+            if (!is_array($item) || !isset($item['id']) || !is_string($item['id'])) {
+                throw new InvalidArgumentException(__('Resource ids must be specified.'));
+            }
+            $resourceIds[] = $item['id'];
+        }
+
+        return $resourceIds;
     }
 
+    /**
+     * Delete an instance or class resource.
+     */
     private function deleteResource(string $id): void
     {
         $resource = $this->ontology->getResource($id);
@@ -242,16 +370,5 @@ class BulkDeleteAllService
         }
 
         $this->resourceDeleter->delete($resource);
-    }
-
-    private function validateWriteAccess(array $ids): void
-    {
-        foreach ($ids as $id) {
-            if (!$this->permissionChecker->hasWriteAccess($id)) {
-                throw new common_exception_Unauthorized(
-                    __('Permission denied to write to resource "%s".', $id)
-                );
-            }
-        }
     }
 }
