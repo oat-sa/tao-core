@@ -127,7 +127,16 @@ define([
             actionManager.on('contextchange', actionContext => {
                 // in case of multi selection, the main panel should be empty
                 if (_.isArray(actionContext) && actionContext.length !== 1) {
-                    sections.current().updateContentBlock('<div class="main-container flex-container-form-main"></div>');
+                    const section = sections.current();
+                    const $panel = section && section.selected && section.selected.panel;
+
+                    // The bulk-selection summary replaces the content block
+                    // visually (CSS) while keeping the mounted form intact:
+                    // do not destroy it on checkbox-driven context changes.
+                    if ($panel && $panel.find('.bulk-selection-summary-host:not(.hidden)').length) {
+                        return;
+                    }
+                    section.updateContentBlock('<div class="main-container flex-container-form-main"></div>');
                 }
             });
 

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Layout Test - jstreeBulkSelection</title>
+    <base href="../../../../../../" />
+    <link rel="stylesheet" href="js/lib/qunit/qunit.css">
+    <link rel="stylesheet" href="css/tao-3.css">
+    <link rel="stylesheet" href="js/lib/jsTree/themes/css/style.css">
+    <script src="js/lib/qunit/qunit.js"></script>
+    <script src="js/lib/require.js"></script>
+    <script>
+        QUnit.config.autostart = false;
+        require(['/tao/ClientConfig/config'], function () {
+            require(['test/layout/tree/provider/jstreeBulkSelection/test'], function () {
+                QUnit.start();
+            });
+        });
+    </script>
+</head>
+<body>
+    <div id="qunit"></div>
+    <div id="qunit-fixture"></div>
+</body>
+</html>
