@@ -1018,7 +1018,7 @@ define([
                 if (completeClassMembers[classUri] && members.length &&
                     _.every(members, function (itemUri) { return !!catalog[itemUri]; })) {
                     if (_.some(classes, function (selectedClass) {
-                        return selectedClass.id === classUri || isInClass(classUri, selectedClass.id);
+                        return selectedClass.id === classUri || selectedClass.uri === classUri;
                     })) {
                         return;
                     }
