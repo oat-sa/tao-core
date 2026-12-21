@@ -972,8 +972,11 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         setTimeout(function () {
             try {
                 var $host = $fixture.find('.bulk-selection-summary-host');
-                assert.equal($host.find('.selection-summary-classes li').length, 1);
-                assert.ok($host.find('.selection-summary-classes li').text().includes('Parent'));
+                assert.equal($host.find('.selection-summary-classes li').length, 2,
+                    'fully selected parent and unloaded subclass are listed');
+                assert.deepEqual($host.find('.selection-summary-classes .selection-summary-item-label').map(function () {
+                    return $(this).text();
+                }).get().sort(), ['Parent', 'Unloaded child'], 'both selected class labels are retained');
                 assert.equal($host.find('.selection-summary-individual li').length, 0);
                 assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().filter(function (item) {
                     return item.type === 'instance';
