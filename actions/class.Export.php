@@ -13,7 +13,7 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ * Foundation, Inc., 31 Milk St # 960789 Boston, MA 02196 USA.
  *
  * Copyright (c) 2002-2008 (original work) Public Research Centre Henri Tudor & University of Luxembourg
  *                         (under the
@@ -22,12 +22,13 @@
  *                         (under the project TAO-TRANSFER);
  *   2009-2012 (update and modification) Public Research Centre Henri Tudor
  *                         (under the project TAO-SUSTAIN & TAO-DEV);
- *   2013-2018 (update and modification) Open Assessment Technologies SA;
+ *   2013-2026 (update and modification) Open Assessment Technologies SA;
  */
 
 declare(strict_types=1);
 
 use oat\generis\model\OntologyAwareTrait;
+use oat\tao\model\export\Form\BulkExportFormModifier;
 use oat\oatbox\log\LoggerAwareTrait;
 use oat\tao\model\resources\SecureResourceServiceInterface;
 use oat\tao\model\task\ExportByHandler;
@@ -172,7 +173,16 @@ class tao_actions_Export extends tao_actions_CommonModule
         core_kernel_classes_Resource $selectedResource,
         array $formData
     ): tao_actions_form_Export {
-        return new tao_actions_form_Export($handlers, $exporter->getExportForm($selectedResource), $formData);
+        $options = [];
+        if (($formData['export_mode'] ?? null) === 'bulk') {
+            $options[tao_helpers_form_FormContainer::FORM_MODIFIERS] = [BulkExportFormModifier::class];
+            $options[BulkExportFormModifier::OPTION_CONTEXT] = [
+                'resources' => $formData['items'],
+                'selection' => $formData['export_selection'] ?? null,
+            ];
+        }
+
+        return new tao_actions_form_Export($handlers, $exporter->getExportForm($selectedResource), $formData, $options);
     }
 
     /**
