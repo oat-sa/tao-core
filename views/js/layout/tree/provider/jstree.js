@@ -34,10 +34,11 @@ define([
     'layout/section',
     'layout/permissions',
     'layout/tree/provider/jstreeInstanceLoadSkip',
+    'layout/tree/provider/jstreeBulkSelection',
     'ui/feedback',
     'uri',
     'jquery.tree'
-], function($, _, __, context, store, Promise, helpers, generisRouter, actionManager, sectionManager, permissionsManager, instanceLoadSkip, feedback, uri){
+], function($, _, __, context, store, Promise, helpers, generisRouter, actionManager, sectionManager, permissionsManager, instanceLoadSkip, jstreeBulkSelectionFactory, feedback, uri){
     'use strict';
 
     var pageRange = 30;
@@ -74,6 +75,7 @@ define([
         init : function init($container, options){
             var lastOpened;
             var lastSelected;
+            var bulkSelection;
 
             var moreNode = {
                 data : __('More'),
@@ -95,6 +97,7 @@ define([
                 offset          : 0,
                 limit           : pageRange
             });
+            bulkSelection = jstreeBulkSelectionFactory($container, options, serverParams, getTreeData);
 
             //list of events callbacks to be bound to the tree
             var events = {
@@ -282,7 +285,8 @@ define([
                 },
 
                 //lifecycle callbacks
-                callback: {
+                callback: (function () {
+                    var callbacks = {
 
                     /**
                      * Delete node callback.
@@ -374,7 +378,7 @@ define([
                         //add open/close icon
                         $node.find('a').each(function() {
                             $(this).prepend('<dfn class="open-close">&nbsp</dfn>');
-                        })
+                        });
 
                         return $node;
                     },
@@ -548,7 +552,7 @@ define([
                         */
                         $container
                             .trigger('select.taotree', [nodeContext])
-                            .trigger('change.taotree', [nodeContext]);
+                            .trigger('change.taotree', [bulkSelection.getActionContext(nodeContext)]);
 
                         return false;
                     },
@@ -594,7 +598,14 @@ define([
 
                         $container.trigger('change.taotree');
                     }
-                }
+                };
+
+                    if (bulkSelection.enabled) {
+                        bulkSelection.attach(callbacks, actionManager);
+                    }
+
+                    return callbacks;
+                }())
             };
 
             /**
@@ -806,6 +817,10 @@ define([
                         tree.remove($node);
                         if(left - treeData.length > 0){
                             tree.create(moreNode, $parentNode);
+                        }
+                        var bulkApi = $container.data('jstreeBulkSelection');
+                        if (bulkApi && _.isFunction(bulkApi.afterNodesLoaded)) {
+                            bulkApi.afterNodesLoaded();
                         }
                     }
                 });

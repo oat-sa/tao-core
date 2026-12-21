@@ -1,0 +1,870 @@
+/**
+ * Copyright (c) 2026 Open Assessment Technologies SA;
+ */
+define(['jquery', 'layout/tree/provider/jstreeBulkSelection'], function ($, createBulkSelection) {
+    'use strict';
+
+    QUnit.test('checkbox is on the right side and vertically centered in the resource row', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {}
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<div class="tree"><ul class="ltr"><li class="node-instance" data-uri="one">' +
+                    '<a><ins></ins>Resource</a></li></ul></div>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+
+        var anchor = $tree.find('.node-instance > a')[0];
+        var checkbox = $tree.find('.bulk-select-checkbox')[0];
+        var rowRect = anchor.getBoundingClientRect();
+        var checkboxRect = checkbox.getBoundingClientRect();
+        assert.ok(
+            Math.abs((rowRect.top + rowRect.height / 2) - (checkboxRect.top + checkboxRect.height / 2)) <= 1,
+            'checkbox and resource row have the same vertical center'
+        );
+        assert.ok(
+            checkboxRect.left > rowRect.left + rowRect.width / 2,
+            'checkbox is in the right half of the resource row'
+        );
+        assert.ok(
+            rowRect.right - checkboxRect.right <= 8,
+            'checkbox is aligned to the right edge of the resource row'
+        );
+    });
+
+    QUnit.test('selection keeps navigation at least viewport height', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items" class="content-panel" ' +
+                'style="--header-bar-height: 64px; --footer-bar-height: 34px">' +
+                '<section class="navi-container" style="display:block"><div class="section-trees"><ul class="tree">' +
+                    '<li class="node-class" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                        '<li class="node-instance" data-uri="one"><a>One</a></li>' +
+                        '<li class="node-instance" data-uri="two"><a>Two</a></li>' +
+                    '</ul></li></ul></div><div class="tree-action-bar-box"></div></section>' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+
+        var panel = $fixture.find('.content-panel')[0];
+        var navigation = $fixture.find('.navi-container')[0];
+        var $item = $tree.find('.node-instance > a > input').first();
+        var $class = $tree.find('.node-class > a > input');
+
+        $item.prop('checked', true).trigger('change');
+        assert.ok(navigation.getBoundingClientRect().height >= window.innerHeight - 98, 'resource selection fills viewport');
+        $class.prop('checked', true).trigger('change');
+        assert.ok(navigation.getBoundingClientRect().height >= window.innerHeight - 98, 'class selection fills viewport');
+        $fixture.find('.bulk-selection-clear-control a').trigger('click');
+        assert.strictEqual(getComputedStyle(panel).minHeight, '0px', 'clearing selection restores normal layout');
+    });
+
+    QUnit.test('clear selection control appears and clears selected resources', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<div class="section-trees"><ul class="tree">' +
+                    '<li class="node-class" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                        '<li class="node-instance" data-uri="one"><a>One</a></li>' +
+                        '<li class="node-instance" data-uri="two"><a>Two</a></li>' +
+                    '</ul></li></ul></div>' +
+                '<div class="tree-action-bar-box"></div>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+        var $control = $tree.next('.bulk-selection-clear-control');
+        var $link = $control.find('a');
+        var $class = $tree.find('li.node-class > a > input');
+        var $item = $tree.find('li.node-instance > a > input').first();
+
+        assert.ok($control.prop('hidden'), 'control is hidden before selecting');
+        assert.equal($link.text(), 'Clear selection');
+        assert.equal($link.attr('role'), 'button');
+        assert.strictEqual($control.parent()[0], $fixture.find('.section-trees')[0], 'control is below the tree');
+        $item.prop('checked', true).trigger('change');
+        assert.notOk($control.prop('hidden'), 'control appears after selecting');
+        assert.ok($class.prop('indeterminate'), 'class is partially selected');
+        $link.trigger('click');
+        assert.ok($control.prop('hidden'), 'control hides after clearing');
+        assert.notOk($item.prop('checked'), 'resource is unchecked');
+        assert.notOk($class.prop('indeterminate'), 'class partial state is cleared');
+        assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 0);
+        assert.notOk($fixture.find('.content-block').hasClass('bulk-selection-content-hidden'), 'resource form is restored');
+        $item.prop('checked', true).trigger('change');
+        $link.trigger($.Event('keydown', {which: 32}));
+        assert.ok($control.prop('hidden'), 'Space also clears the selection');
+        assert.notOk($item.prop('checked'));
+    });
+
+    QUnit.test('navigation actions retain layout and follow selection and ACL', function (assert) {
+        var done = assert.async();
+        require(['layout/actions', 'layout/permissions'], function (manager, permissions) {
+            var $fixture = $('#qunit-fixture');
+            var callbacks = {
+                onparse: function (html) { return $(html); },
+                onload: function () {}
+            };
+            var one = 'http://example.test/one';
+            var two = 'http://example.test/two';
+            var three = 'http://example.test/three';
+
+            function addAction(id, binding, multiple, right) {
+                var $action = $('<li class="action"><a href="#">Action</a></li>');
+                $action.attr({
+                    id: id,
+                    title: id,
+                    'data-action': binding,
+                    'data-context': 'resource',
+                    'data-multiple': String(multiple),
+                    'data-rights': JSON.stringify(right ? {id: right} : {})
+                });
+                $fixture.find('.tree-action-bar').append($action);
+            }
+
+            try {
+                $fixture.html(
+                    '<div class="section-container"><div id="panel-manage_items">' +
+                        '<section class="navi-container"><div class="section-trees"><ul class="tree">' +
+                            '<li class="node-class" data-uri="folder" data-count="1"><a>Folder</a><ul>' +
+                                '<li class="node-instance" data-uri="' + one + '"><a>One</a></li>' +
+                            '</ul></li>' +
+                            '<li class="node-class" data-uri="other" data-count="2"><a>Other</a><ul>' +
+                                '<li class="node-instance" data-uri="' + two + '"><a>Two</a></li>' +
+                                '<li class="node-instance" data-uri="' + three + '"><a>Not selected</a></li>' +
+                            '</ul></li></ul></div><div class="tree-action-bar-box">' +
+                            '<ul class="plain action-bar tree-action-bar"></ul></div></section>' +
+                        '<div class="content-container"><div class="content-block"></div></div>' +
+                    '</div></div>'
+                );
+                addAction('nav-delete', 'removeNode', false, 'WRITE');
+                addAction('nav-delete-all', 'removeNodes', true, 'WRITE');
+                addAction('item-export', 'load', false, 'READ');
+                addAction('item-export-all', 'export', true, 'READ');
+                addAction('nav-duplicate', 'duplicateNode', false, 'WRITE');
+                addAction('nav-copy', 'copyTo', false, 'READ');
+                addAction('nav-move', 'moveTo', false, 'WRITE');
+                addAction('nav-move-all', 'moveTo', true, 'WRITE');
+                addAction('nav-import', 'loadClass', false);
+                addAction('nav-new', 'subClass', false);
+                permissions.setSupportedRights(['READ', 'WRITE']);
+                permissions.addPermissions(one, ['READ', 'WRITE']);
+                permissions.addPermissions(two, ['READ', 'WRITE']);
+                permissions.addPermissions(three, ['READ', 'WRITE']);
+                manager.init($fixture);
+
+                var $tree = $fixture.find('.tree');
+                var $navi = $fixture.find('.navi-container');
+                var $trees = $navi.children('.section-trees');
+                var $bar = $navi.children('.tree-action-bar-box');
+                var bulk = createBulkSelection($tree, {sectionId: 'manage_items'});
+                bulk.attach(callbacks, manager);
+                bulk.getActionContext({id: one, uri: one, type: 'instance'});
+                callbacks.onload();
+                var $items = $tree.find('li.node-instance > a > input');
+                $items.eq(0).prop('checked', true).trigger('change');
+
+                ['nav-delete', 'item-export', 'nav-duplicate', 'nav-copy', 'nav-move'].forEach(function (id) {
+                    assert.notOk(manager.getBy(id).state.hidden, id + ' is available for an allowed resource');
+                });
+                assert.ok(manager.getBy('item-export-all').state.hidden, 'bulk export is hidden for a single selected resource');
+                assert.ok(manager.getBy('nav-import').state.hidden, 'import is hidden during selection');
+                assert.ok(manager.getBy('nav-new').state.hidden, 'new class is hidden during selection');
+                assert.strictEqual($navi.children('.section-trees')[0], $trees[0], 'tree container is unchanged');
+                assert.strictEqual($navi.children('.tree-action-bar-box')[0], $bar[0], 'action bar container is unchanged');
+
+                permissions.addPermissions(one, ['READ']);
+                manager.updateContext(bulk.getActionContext());
+                assert.ok(manager.getBy('nav-delete').state.hidden, 'ACL denial hides single-resource delete');
+                assert.ok(manager.getBy('nav-duplicate').state.hidden, 'ACL denial hides duplicate');
+                assert.ok(manager.getBy('nav-move').state.hidden, 'ACL denial hides single-resource move');
+                assert.notOk(manager.getBy('item-export').state.hidden, 'allowed export remains visible');
+                assert.notOk(manager.getBy('nav-copy').state.hidden, 'allowed copy remains visible');
+                permissions.addPermissions(one, ['READ', 'WRITE']);
+                $items.eq(1).prop('checked', true).trigger('change');
+                assert.notOk(manager.getBy('nav-delete-all').state.hidden, 'bulk delete follows the existing action');
+                assert.notOk(manager.getBy('nav-move-all').state.hidden, 'bulk move follows the existing action');
+                assert.ok(manager.getBy('item-export').state.hidden, 'single-resource export is hidden for multiple items');
+                assert.notOk(manager.getBy('item-export-all').state.hidden, 'bulk export is available for multiple items');
+                permissions.addPermissions(two, ['READ']);
+                manager.updateContext(bulk.getActionContext());
+                assert.ok(manager.getBy('nav-delete-all').state.hidden, 'ACL denial hides bulk delete');
+                assert.ok(manager.getBy('nav-move-all').state.hidden, 'ACL denial hides bulk move');
+                assert.ok(manager.getBy('item-export').state.hidden, 'single-resource export remains hidden for multiple items');
+                assert.notOk(manager.getBy('item-export-all').state.hidden, 'bulk export stays available with READ rights');
+                permissions.addPermissions(two, ['WRITE']);
+                manager.updateContext(bulk.getActionContext());
+                assert.ok(manager.getBy('item-export').state.hidden, 'ACL denial hides QTI export');
+                assert.notOk(manager.getBy('item-export-all').state.hidden, 'bulk export remains available when all resources are allowed');
+
+                $tree.data('jstreeBulkSelection').clearSelection();
+                assert.notOk(manager.getBy('nav-import').state.hidden, 'normal actions return after clearing');
+                assert.notOk(manager.getBy('nav-new').state.hidden, 'normal class actions return after clearing');
+            } finally {
+                manager.removeAllListeners();
+                permissions.clear();
+                permissions.setSupportedRights([]);
+                done();
+            }
+        });
+    });
+
+    QUnit.test('class selection includes paginated resources and nested classes', function (assert) {
+        var done = assert.async();
+        var $fixture = $('#qunit-fixture');
+        var originalAjax = $.ajax;
+        var requests = [];
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        var instances = [];
+        var parsedResponses = [];
+        var index;
+
+        function resource(id) {
+            return {
+                type: 'instance',
+                data: id,
+                attributes: {'data-uri': id, 'data-signature': 'sig-' + id}
+            };
+        }
+
+        for (index = 0; index < 30; index++) {
+            instances.push(resource(index === 0 ? 'one' : 'item-' + index));
+        }
+        $.ajax = function (options) {
+            var deferred = $.Deferred();
+            requests.push({options: options, deferred: deferred});
+            return deferred.promise();
+        };
+
+        try {
+            $fixture.html(
+                '<div class="section-container"><div id="panel-manage_items">' +
+                    '<div class="content-container"><div class="content-block"></div></div>' +
+                    '<ul class="tree"><li class="node-class" data-uri="parent"><a>Parent</a><ul>' +
+                        '<li class="node-instance" data-uri="one"><a>One</a></li>' +
+                        '<li class="node-class" data-uri="child"><a>Child</a><ul>' +
+                            '<li class="node-instance" data-uri="two"><a>Two</a></li>' +
+                        '</ul></li>' +
+                    '</ul></li></ul>' +
+                '</div></div>'
+            );
+            var $tree = $fixture.find('.tree');
+            createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree', rootClassUri: 'root'}, {}, function (response) {
+                parsedResponses.push(response);
+                return response.tree || response;
+            })
+                .attach(callbacks, actions);
+            callbacks.onload();
+            var $parent = $tree.find('li.node-class').first().children('a').children('input');
+            var $child = $tree.find('li.node-class').last().children('a').children('input');
+            var $items = $tree.find('li.node-instance > a > input');
+
+            $parent.prop('checked', true).trigger('change');
+            assert.equal(requests[0].options.data.classUri, 'parent', 'loads the selected class');
+            assert.ok($items.first().prop('disabled'), 'selection is locked while loading');
+            requests[0].deferred.resolve({
+                tree: instances.concat([{type: 'class', data: 'Child', attributes: {'data-uri': 'child'}}]),
+                permissions: {data: {one: ['READ']}}
+            });
+            assert.equal(requests[1].options.data.offset, 30, 'loads the next page');
+            requests[1].deferred.resolve([]);
+            assert.equal(requests[2].options.data.classUri, 'child', 'loads the subclass');
+            requests[2].deferred.resolve([resource('two')]);
+
+            setTimeout(function () {
+                try {
+                    var selection = $tree.data('jstreeBulkSelection').getBulkSelection();
+                    assert.equal(parsedResponses.length, 3, 'every page uses the existing tree response parser');
+                    assert.deepEqual(parsedResponses[0].permissions.data.one, ['READ'], 'ACL data reaches the parser');
+                    assert.equal(selection.length, 31, 'selects all loaded and unloaded resources');
+                    assert.equal(selection.filter(function (item) { return item.uri === 'two'; })[0].classLabel, 'Child');
+                    assert.equal(selection.filter(function (item) { return item.uri === 'two'; })[0].signature, 'sig-two');
+                    assert.ok($parent.prop('checked'), 'parent is checked');
+                    assert.ok($child.prop('checked'), 'subclass is checked');
+                    assert.ok($items.last().prop('checked'), 'loaded subclass resource is checked');
+
+                    $items.last().prop('checked', false).trigger('change');
+                    assert.notOk($parent.prop('checked'), 'parent is not fully checked');
+                    assert.ok($parent.prop('indeterminate'), 'parent is partially selected');
+                    assert.notOk($child.prop('checked'), 'empty subclass is unchecked');
+
+                    $tree.data('jstreeBulkSelection').clearSelection();
+                    assert.notOk($parent.prop('checked'), 'clear unchecks the parent');
+                    assert.notOk($parent.prop('indeterminate'), 'clear removes the partial state');
+                } finally {
+                    $.ajax = originalAjax;
+                    done();
+                }
+            }, 50);
+        } catch (error) {
+            $.ajax = originalAjax;
+            throw error;
+        }
+    });
+
+    QUnit.test('manually selecting every loaded resource checks its class', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                    '<li class="node-instance" data-uri="one"><a>One</a></li>' +
+                    '<li class="node-instance" data-uri="two"><a>Two</a></li>' +
+                '</ul></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+        var $class = $tree.find('li.node-class > a > input');
+        var $items = $tree.find('li.node-instance > a > input');
+
+        $items.eq(0).prop('checked', true).trigger('change');
+        assert.ok($class.prop('indeterminate'), 'one selected resource makes the class partial');
+        $items.eq(1).prop('checked', true).trigger('change');
+        assert.ok($class.prop('checked'), 'all selected resources check the class');
+        assert.notOk($class.prop('indeterminate'), 'fully selected class is not partial');
+        $items.eq(0).prop('checked', false).trigger('change');
+        assert.ok($class.prop('indeterminate'), 'deselecting one resource makes the class partial');
+    });
+
+    QUnit.test('summary shows fully selected classes and only uncovered resources', function (assert) {
+        var done = assert.async();
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent" data-count="0"><a>Parent</a><ul>' +
+                    '<li class="node-class" data-uri="a" data-count="2"><a>Class A</a><ul>' +
+                        '<li class="node-instance" data-uri="a1"><a>A1</a></li>' +
+                        '<li class="node-instance" data-uri="a2"><a>A2</a></li>' +
+                    '</ul></li>' +
+                    '<li class="node-class" data-uri="b" data-count="2"><a>Class B</a><ul>' +
+                        '<li class="node-instance" data-uri="b1"><a>B1</a></li>' +
+                        '<li class="node-instance" data-uri="b2"><a>B2</a></li>' +
+                    '</ul></li>' +
+                '</ul></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+
+        setTimeout(function () {
+            var $items = $tree.find('li.node-instance > a > input');
+            var $host = $fixture.find('.bulk-selection-summary-host');
+            function select(index, value) {
+                $items.eq(index).prop('checked', value).trigger('change');
+            }
+            select(0, true);
+            select(1, true);
+            select(2, true);
+            assert.equal($host.find('.selection-summary-classes-title').text(), 'Classes (1)');
+            assert.equal($host.find('.selection-summary-classes li').length, 1);
+            assert.ok($host.find('.selection-summary-classes li').text().includes('Class A'));
+            var icon = $host.find('.selection-summary-classes li .icon-folder')[0];
+            var label = $host.find('.selection-summary-classes li .selection-summary-item-label')[0];
+            assert.ok(icon, 'class uses the existing folder icon');
+            assert.ok(label, 'class label uses the existing summary layout');
+            assert.ok(
+                Math.abs(icon.getBoundingClientRect().top - label.getBoundingClientRect().top) <= 3,
+                'folder icon is aligned with its label'
+            );
+            assert.equal($host.find('.selection-summary-title').text(), 'Individual items (1)');
+            assert.ok($host.find('.selection-summary-individual li').text().includes('B1'));
+            assert.equal($host.find('.selection-summary-count').text(), '3 resources');
+            assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 3, 'actions still receive resources');
+
+            select(0, false);
+            assert.equal($host.find('.selection-summary-classes li').length, 0, 'partial classes are not listed');
+            assert.equal($host.find('.selection-summary-individual li').length, 2);
+            select(3, true);
+            assert.ok($host.find('.selection-summary-classes li').text().includes('Class B'));
+            assert.equal($host.find('.selection-summary-individual li').length, 1);
+            select(0, true);
+            assert.equal($host.find('.selection-summary-classes li').length, 3, 'fully selected parent and subclasses are listed');
+            assert.equal($host.find('.selection-summary-individual li').length, 0, 'covered resources are not duplicated');
+            assert.equal($host.find('.selection-summary-individual').css('display'), 'none');
+            $tree.data('jstreeBulkSelection').clearSelection();
+            assert.equal($host.find('.selection-summary-classes li').length, 0, 'clear removes listed classes');
+            done();
+        }, 50);
+    });
+
+    QUnit.test('no gap between Classes and Individual items sections', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree">' +
+                    '<li class="node-class" data-uri="a" data-count="2"><a>Class A</a><ul>' +
+                        '<li class="node-instance" data-uri="a1"><a>A1</a></li>' +
+                        '<li class="node-instance" data-uri="a2"><a>A2</a></li>' +
+                    '</ul></li>' +
+                    '<li class="node-class" data-uri="b" data-count="2"><a>Class B</a><ul>' +
+                        '<li class="node-instance" data-uri="b1"><a>B1</a></li>' +
+                        '<li class="node-instance" data-uri="b2"><a>B2</a></li>' +
+                    '</ul></li>' +
+                '</ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+        var $items = $tree.find('li.node-instance > a > input');
+        $items.eq(0).prop('checked', true).trigger('change');
+        $items.eq(1).prop('checked', true).trigger('change');
+        $items.eq(2).prop('checked', true).trigger('change');
+
+        var $host = $fixture.find('.bulk-selection-summary-host');
+        var classesBottom = $host.find('.selection-summary-classes')[0].getBoundingClientRect().bottom;
+        var individualTop = $host.find('.selection-summary-individual')[0].getBoundingClientRect().top;
+        assert.ok(individualTop - classesBottom <= 1, 'individual section follows classes without a gap');
+        assert.equal($host.find('.selection-summary-title').text(), 'Individual items (1)');
+    });
+
+    QUnit.test('class with unloaded members is not listed as fully selected', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree">' +
+                    '<li class="node-class" data-uri="a" data-count="3"><a>Class A</a><ul>' +
+                        '<li class="node-instance" data-uri="a1"><a>A1</a></li>' +
+                        '<li class="node-instance" data-uri="a2"><a>A2</a></li>' +
+                    '</ul></li>' +
+                '</ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+        var $items = $tree.find('li.node-instance > a > input');
+        $items.eq(0).prop('checked', true).trigger('change');
+        $items.eq(1).prop('checked', true).trigger('change');
+
+        var $host = $fixture.find('.bulk-selection-summary-host');
+        assert.equal($host.find('.selection-summary-classes li').length, 0, 'partially loaded class is not listed');
+        assert.equal($host.find('.selection-summary-individual li').length, 2, 'items stay in Individual items');
+        assert.equal($host.find('.selection-summary-title').text(), 'Individual items (2)');
+    });
+
+    QUnit.test('summary includes fully selected subclasses not loaded in the tree', function (assert) {
+        var done = assert.async();
+        var $fixture = $('#qunit-fixture');
+        var originalAjax = $.ajax;
+        var requests = [];
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $.ajax = function () {
+            var deferred = $.Deferred();
+            requests.push(deferred);
+            return deferred.promise();
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent"><a>Parent</a></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree'}).attach(callbacks, actions);
+        callbacks.onload();
+        $tree.find('li.node-class > a > input').prop('checked', true).trigger('change');
+        requests[0].resolve([{type: 'class', data: 'Unloaded child', attributes: {'data-uri': 'child'}}]);
+        requests[1].resolve([{
+            type: 'instance', data: 'Resource', attributes: {'data-uri': 'one', 'data-signature': 'sig'}
+        }]);
+
+        setTimeout(function () {
+            try {
+                var $host = $fixture.find('.bulk-selection-summary-host');
+                assert.equal($host.find('.selection-summary-classes li').length, 2);
+                assert.ok($host.find('.selection-summary-classes li').text().includes('Unloaded child'));
+                assert.equal($host.find('.selection-summary-individual li').length, 0);
+                assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 1);
+            } finally {
+                $.ajax = originalAjax;
+                done();
+            }
+        }, 50);
+    });
+
+    QUnit.test('class loading failure and clearing never apply partial results', function (assert) {
+        var done = assert.async();
+        var $fixture = $('#qunit-fixture');
+        var originalAjax = $.ajax;
+        var requests = [];
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        var page = [];
+
+        for (var index = 0; index < 30; index++) {
+            page.push({type: 'instance', data: 'Item', attributes: {'data-uri': 'item-' + index}});
+        }
+        $.ajax = function () {
+            var deferred = $.Deferred();
+            requests.push(deferred);
+            return deferred.promise();
+        };
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent" data-count="31"><a>Parent</a><ul>' +
+                    '<li class="node-instance" data-uri="existing"><a>Existing</a></li>' +
+                '</ul></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        createBulkSelection($tree, {sectionId: 'manage_items', url: '/tree'}).attach(callbacks, actions);
+        callbacks.onload();
+        var $class = $tree.find('li.node-class > a > input');
+        var $item = $tree.find('li.node-instance > a > input');
+
+        $item.prop('checked', true).trigger('change');
+        $class.prop('checked', true).trigger('change');
+        requests[0].resolve(page);
+        requests[1].reject();
+
+        setTimeout(function () {
+            assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 1, 'failed request keeps prior selection');
+            assert.ok($class.prop('indeterminate'), 'class returns to its prior partial state');
+            assert.notOk($item.prop('disabled'), 'checkboxes are re-enabled');
+
+            $class.prop('checked', true).trigger('change');
+            $tree.data('jstreeBulkSelection').clearSelection();
+            requests[2].resolve([]);
+            setTimeout(function () {
+                try {
+                    assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 0, 'clear cancels the pending result');
+                    assert.notOk($class.prop('checked'), 'class remains unchecked');
+                } finally {
+                    $.ajax = originalAjax;
+                    done();
+                }
+            }, 50);
+        }, 50);
+    });
+
+    function testSection(sectionId) {
+    QUnit.test(sectionId + ': selection summary replaces the form and restores it on clear', function (assert) {
+        var done = assert.async();
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var contentAction = {id: 'properties', state: {disabled: false, active: true}};
+        var alreadyDisabled = {id: 'disabled', state: {disabled: true, active: false}};
+        var currentContext;
+        var onRemove;
+        var actions = {
+            on: function (events, callback) {
+                if (events === 'removeNodes') { onRemove = callback; }
+            },
+            updateContext: function (context) { currentContext = context; },
+            getBy: function (id) {
+                return id === 'properties' ? contentAction : id === 'disabled' ? alreadyDisabled : null;
+            },
+            updateState: function () {}
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-' + sectionId + '">' +
+                '<div class="content-container"><ul class="content-action-bar">' +
+                    '<li id="properties" class="action" data-context="instance"></li>' +
+                    '<li id="disabled" class="action" data-context="instance"></li></ul>' +
+                    '<div class="content-block">Edit Resource Preview</div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="outer"><a>Outer</a><ul>' +
+                    '<li class="node-class" data-uri="folder"><a>Shared reference</a><ul>' +
+                        '<li class="node-instance" data-uri="one" data-signature="sig-one"><a>Shared example</a></li>' +
+                        '<li class="node-instance" data-uri="two" data-signature="sig-two"><a>Reading comprehension</a></li>' +
+                    '</ul></li>' +
+                '</ul></li></ul>' +
+            '</div></div>'
+        );
+
+        var $tree = $fixture.find('.tree');
+        var $form = $fixture.find('.content-block');
+        var bulk = createBulkSelection($tree, {sectionId: sectionId, rootClassUri: 'root'});
+        bulk.attach(callbacks, actions);
+        bulk.getActionContext({id: 'previous', type: 'instance'});
+        callbacks.onload();
+
+        setTimeout(function () {
+            var $checkboxes = $tree.find('li.node-instance > a > .bulk-select-checkbox');
+            var $summary = $fixture.find('.bulk-selection-summary-host');
+
+            assert.equal($fixture.find('.content-block').length, 1, 'only the resource form is a content block');
+            $fixture.find('.content-block').html('Edit Resource Preview');
+            assert.ok($summary.find('.selection-summary-individual .resource-list').length, 'loading a resource does not replace the summary');
+
+            $checkboxes.eq(0).prop('checked', true).trigger('change');
+            $checkboxes.eq(1).prop('checked', true).trigger('change');
+
+            assert.equal($summary.find('h2').text(), 'Your selection');
+            assert.equal($summary.find('.selection-summary-count').text(), '2 resources');
+            assert.equal($summary.find('.selection-summary-title').text(), {
+                manage_items: 'Individual items (2)',
+                manage_tests: 'Individual tests (2)',
+                media_manager: 'Individual media (2)'
+            }[sectionId]);
+            assert.equal($summary.find('.selection-summary-individual .resource-list li').length, 2);
+            assert.equal($summary.find('.selection-summary-folder').first().text(), 'Shared reference');
+            assert.equal($form.css('display'), 'none', 'resource form is hidden');
+            assert.notEqual($summary.css('display'), 'none', 'summary is visible');
+            assert.ok(contentAction.state.disabled, 'single-resource action is disabled');
+            assert.equal(currentContext.length, 2, 'action manager receives both resources');
+            assert.equal(currentContext[0].id, 'one', 'action receives resource ID');
+            assert.equal(currentContext[0].signature, 'sig-one', 'action receives signature');
+            assert.equal(currentContext[0].rootClassUri, 'root', 'action receives root class');
+            assert.strictEqual(currentContext.tree, $tree[0], 'action receives the tree');
+
+            onRemove({tree: document.createElement('div')}, ['one']);
+            assert.equal(currentContext.length, 2, 'another tree cannot change the selection');
+            onRemove(currentContext, ['one']);
+            assert.equal(currentContext.id, 'two', 'failed or unmodified resource remains selected as a single context');
+
+            $tree.data('jstreeBulkSelection').clearSelection();
+            assert.notEqual($form.css('display'), 'none', 'resource form is restored');
+            assert.equal($summary.css('display'), 'none', 'summary is hidden');
+            assert.equal($checkboxes.filter(':checked').length, 0);
+            assert.notOk(contentAction.state.disabled, 'single-resource action is restored');
+            assert.ok(alreadyDisabled.state.disabled, 'previously disabled action remains disabled');
+            assert.equal(currentContext.id, 'previous', 'previous single-resource context is restored');
+            done();
+        }, 50);
+    });
+    }
+    ['manage_items', 'manage_tests', 'media_manager'].forEach(testSection);
+
+    QUnit.test('getMoveActionContext keeps classes and top-level instances', function (assert) {
+        var done = assert.async();
+        var $fixture = $('#qunit-fixture');
+        var originalAjax = $.ajax;
+        var requests = [];
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () {},
+            updateState: function () {},
+            updateContext: function () {}
+        };
+        $.ajax = function () {
+            var deferred = $.Deferred();
+            requests.push(deferred);
+            return deferred.promise();
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items">' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+                '<ul class="tree"><li class="node-class" data-uri="parent" data-signature="sig-parent"><a>Parent</a><ul>' +
+                    '<li class="node-instance" data-uri="one" data-signature="sig-one"><a>One</a></li>' +
+                    '<li class="node-instance" data-uri="two" data-signature="sig-two"><a>Two</a></li>' +
+                '</ul></li></ul>' +
+            '</div></div>'
+        );
+        var $tree = $fixture.find('.tree');
+        var bulk = createBulkSelection($tree, {
+            sectionId: 'manage_items',
+            url: '/tree',
+            rootClassUri: 'root'
+        }).attach(callbacks, actions);
+        callbacks.onload();
+
+        // A single selected instance stays an instance context.
+        $tree.find('li.node-instance[data-uri="one"] > a > input').prop('checked', true).trigger('change');
+
+        var moveContext = bulk.getMoveActionContext();
+        assert.equal(moveContext.length, 1, 'one selected instance');
+        assert.equal(moveContext[0].type, 'instance', 'context is an instance');
+        assert.equal(moveContext[0].id, 'one', 'instance id');
+
+        // Once all instances in the class are selected, the class is treated as selected.
+        $tree.find('li.node-instance[data-uri="two"] > a > input').prop('checked', true).trigger('change');
+
+        moveContext = bulk.getMoveActionContext();
+        assert.equal(moveContext.length, 1, 'fully covered parent class collapses to one context');
+        assert.equal(moveContext[0].type, 'class', 'context becomes the parent class');
+        assert.equal(moveContext[0].id, 'parent', 'parent class id');
+        assert.equal(moveContext[0].signature, 'sig-parent', 'class signature preserved');
+
+        // Explicit class selection yields the same hierarchy-preserving context.
+        bulk.clearSelection();
+        $tree.find('li.node-class[data-uri="parent"] > a > input').prop('checked', true).trigger('change');
+        requests[0].resolve([{
+            type: 'instance', data: 'One', attributes: {'data-uri': 'one', 'data-signature': 'sig-one'}
+        }, {
+            type: 'instance', data: 'Two', attributes: {'data-uri': 'two', 'data-signature': 'sig-two'}
+        }]);
+
+        setTimeout(function () {
+            try {
+                moveContext = bulk.getMoveActionContext();
+                assert.equal(moveContext.length, 1, 'explicit class selection collapses to one context');
+                assert.equal(moveContext[0].id, 'parent', 'parent class id');
+                assert.equal(moveContext[0].type, 'class', 'context is a class');
+                assert.equal(moveContext[0].signature, 'sig-parent', 'class signature preserved');
+                assert.equal(moveContext[0].rootClassUri, 'root', 'root class uri preserved');
+            } finally {
+                $.ajax = originalAjax;
+                done();
+            }
+        }, 50);
+    });
+
+    QUnit.test('showActionContent and hideActionContent toggle the content block and summary', function (assert) {
+        var $fixture = $('#qunit-fixture');
+        var callbacks = {
+            onparse: function (html) { return $(html); },
+            onload: function () {}
+        };
+        var actions = {
+            on: function () {},
+            getBy: function () { return null; },
+            updateState: function () {},
+            updateContext: function () {}
+        };
+
+        $fixture.html(
+            '<div class="section-container"><div id="panel-manage_items" class="content-panel">' +
+                '<section class="navi-container" style="display:block"><div class="section-trees"><ul class="tree">' +
+                    '<li class="node-class" data-uri="parent" data-count="2"><a>Parent</a><ul>' +
+                        '<li class="node-instance" data-uri="one"><a>One</a></li>' +
+                        '<li class="node-instance" data-uri="two"><a>Two</a></li>' +
+                    '</ul></li></ul></div><div class="tree-action-bar-box"></div></section>' +
+                '<div class="content-container"><div class="content-block"></div></div>' +
+            '</div></div>'
+        );
+
+        var $tree = $fixture.find('.tree');
+        var bulk = createBulkSelection($tree, {sectionId: 'manage_items'}).attach(callbacks, actions);
+        callbacks.onload();
+
+        $tree.find('.node-instance > a > input').first().prop('checked', true).trigger('change');
+
+        var $summary = $fixture.find('.bulk-selection-summary-host');
+        var $content = $fixture.find('.content-block');
+
+        assert.notEqual($summary.css('display'), 'none', 'summary is visible after selection');
+        assert.ok($content.hasClass('bulk-selection-content-hidden'), 'content block is hidden after selection');
+
+        bulk.showActionContent();
+
+        assert.equal($summary.css('display'), 'none', 'summary is hidden after showActionContent');
+        assert.notOk($content.hasClass('bulk-selection-content-hidden'), 'content block is visible after showActionContent');
+
+        bulk.hideActionContent();
+
+        assert.notEqual($summary.css('display'), 'none', 'summary is visible again after hideActionContent');
+        assert.ok($content.hasClass('bulk-selection-content-hidden'), 'content block is hidden again after hideActionContent');
+    });
+});
