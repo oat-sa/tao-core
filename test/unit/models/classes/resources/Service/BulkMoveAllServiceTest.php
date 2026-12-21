@@ -127,6 +127,38 @@ class BulkMoveAllServiceTest extends TestCase
         $this->sut->queue([], 'destination-class', 'root-class', null);
     }
 
+    public function testQueueSplitsInstancesIntoLinkedBatches(): void
+    {
+        $root = $this->createMock(core_kernel_classes_Class::class);
+        $destination = $this->createMock(core_kernel_classes_Class::class);
+        $resource = $this->createMock(core_kernel_classes_Resource::class);
+        $resource->method('isInstanceOf')->willReturn(true);
+        $destination->method('isClass')->willReturn(true);
+        $destination->method('isSubClassOf')->willReturn(true);
+        $this->ontology->method('getClass')->willReturnMap([['root', $root], ['destination', $destination]]);
+        $this->ontology->method('getResource')->willReturn($resource);
+        $this->permissionChecker->method('hasWriteAccess')->willReturn(true);
+        $second = $this->createMock(CallbackTaskInterface::class);
+        $second->method('getId')->willReturn('second');
+        $this->task->expects($this->once())->method('addChildId')->with('second');
+        $calls = [];
+        $this->queueDispatcher->expects($this->exactly(2))->method('createTask')->willReturnCallback(
+            function ($action, $parameters, $label, $parent) use (&$calls, $second) {
+                $calls[] = [$parameters, $parent];
+                return count($calls) === 1 ? $this->task : $second;
+            }
+        );
+        $items = array_map(static fn (int $id): array => [
+            'id' => 'resource-' . $id,
+            'signature' => 'signature',
+        ], range(1, 51));
+
+        $this->assertSame($this->task, $this->sut->queue($items, 'destination', 'root', null));
+        $this->assertCount(50, $calls[0][0][BulkMoveAll::PARAM_IDS]);
+        $this->assertSame(['resource-51'], $calls[1][0][BulkMoveAll::PARAM_IDS]);
+        $this->assertSame($this->task, $calls[1][1]);
+    }
+
     public function testQueueRejectsResourcesOutsideRootClass(): void
     {
         $rootClass = $this->createMock(core_kernel_classes_Class::class);

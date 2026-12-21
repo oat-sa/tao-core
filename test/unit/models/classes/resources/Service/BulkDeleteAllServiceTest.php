@@ -79,6 +79,33 @@ class BulkDeleteAllServiceTest extends TestCase
         $this->assertSame(0, $result['failed']);
     }
 
+    public function testQueueSplitsResourcesAndLinksTasks(): void
+    {
+        $first = $this->createMock(CallbackTaskInterface::class);
+        $second = $this->createMock(CallbackTaskInterface::class);
+        $second->method('getId')->willReturn('second');
+        $first->expects($this->once())->method('addChildId')->with('second');
+        $calls = [];
+        $this->queueDispatcher->expects($this->exactly(2))->method('createTask')->willReturnCallback(
+            static function ($action, $parameters, $label, $parent) use (&$calls, $first, $second) {
+                $calls[] = [$parameters, $parent];
+                return count($calls) === 1 ? $first : $second;
+            }
+        );
+        $resources = array_map(static fn (int $id): array => ['id' => 'resource-' . $id], range(1, 51));
+
+        $this->assertSame($first, $this->sut->queue($resources, [], 'root'));
+        $this->assertCount(50, $calls[0][0][BulkDeleteResourcesParams::PARAM_RESOURCE_IDS]);
+        $this->assertSame(['resource-51'], $calls[1][0][BulkDeleteResourcesParams::PARAM_RESOURCE_IDS]);
+        $this->assertSame($first, $calls[1][1]);
+    }
+
+    public function testQueueRejectsEmptySelection(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->sut->queue([], [], 'root');
+    }
+
     public function testDeleteClassesExecutesOnlyClassIds(): void
     {
         $class = $this->createMock(core_kernel_classes_Class::class);

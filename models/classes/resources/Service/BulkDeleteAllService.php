@@ -34,6 +34,7 @@ use oat\tao\model\task\BulkDeleteResourcesParams;
 use oat\tao\model\task\BulkDeleteClasses;
 use oat\tao\model\task\BulkDeleteClassesParams;
 use oat\tao\model\taskQueue\QueueDispatcherInterface;
+use oat\tao\model\taskQueue\BatchTaskScheduler;
 use oat\tao\model\taskQueue\Task\TaskInterface;
 
 /**
@@ -87,52 +88,55 @@ class BulkDeleteAllService
             $classIds
         );
 
-        $resourceBatches = array_chunk(
-            is_array($resources) ? array_filter(
-                $resources,
-                static fn (array $resource): bool => in_array($resource['id'], $resourceIds, true)
-            ) : [],
-            self::RESOURCE_TASK_BATCH_SIZE
-        );
+        $resourcePayloads = is_array($resources) ? array_values(array_filter(
+            $resources,
+            static fn (array $resource): bool => in_array($resource['id'], $resourceIds, true)
+        )) : [];
         $classPayloadsById = is_array($classPayloads)
             ? array_combine(
                 array_map(static fn (array $class): string => $class['id'], $classPayloads),
                 $classPayloads
             )
             : [];
-        $classBatches = array_chunk(
-            array_values(array_intersect_key(
-                $classPayloadsById,
-                array_fill_keys($classIds, true)
-            )),
-            self::CLASS_TASK_BATCH_SIZE
-        );
+        $selectedClassPayloads = array_values(array_intersect_key(
+            $classPayloadsById,
+            array_fill_keys($classIds, true)
+        ));
 
+        $scheduler = new BatchTaskScheduler($this->queueDispatcher);
         $firstTask = null;
-        $resourceParent = null;
-        foreach ($resourceBatches as $resourceBatch) {
-            $resourceTask = $this->queueResourceDeletion(
-                array_map(static fn (array $resource): string => $resource['id'], $resourceBatch),
-                $resourceBatch,
-                $resourceParent,
-                $rootClassUri
+        if ($resourcePayloads !== []) {
+            $firstTask = $scheduler->schedule(
+                $resourcePayloads,
+                self::RESOURCE_TASK_BATCH_SIZE,
+                new BulkDeleteResources(),
+                static fn (array $batch): array => [
+                    BulkDeleteResourcesParams::PARAM_RESOURCE_IDS => array_column($batch, 'id'),
+                    BulkDeleteResourcesParams::PARAM_RESOURCE_PAYLOADS => $batch,
+                    BulkDeleteResourcesParams::PARAM_ROOT_CLASS_URI => $rootClassUri,
+                ],
+                __('Deleting resources')
             );
-            $firstTask ??= $resourceTask;
-            $resourceParent = $resourceTask;
         }
 
-        $classParent = null;
-        foreach ($classBatches as $classBatch) {
-            $classTask = $this->queueClassDeletion(
-                array_map(static fn (array $class): string => $class['id'], $classBatch),
-                $classBatch,
-                $classParent,
-                $rootClassUri
+        if ($selectedClassPayloads !== []) {
+            $classTask = $scheduler->schedule(
+                $selectedClassPayloads,
+                self::CLASS_TASK_BATCH_SIZE,
+                new BulkDeleteClasses(),
+                static fn (array $batch): array => [
+                    BulkDeleteClassesParams::PARAM_CLASS_IDS => array_column($batch, 'id'),
+                    BulkDeleteClassesParams::PARAM_CLASS_PAYLOADS => $batch,
+                    BulkDeleteClassesParams::PARAM_ROOT_CLASS_URI => $rootClassUri,
+                ],
+                __('Deleting classes')
             );
             $firstTask ??= $classTask;
-            $classParent = $classTask;
         }
 
+        if ($firstTask === null) {
+            throw new \RuntimeException('No resources or classes to delete.');
+        }
         return $firstTask;
     }
 

@@ -31,12 +31,14 @@ use oat\tao\model\accessControl\PermissionChecker;
 use oat\tao\model\security\SignatureValidator;
 use oat\tao\model\task\BulkMoveAll;
 use oat\tao\model\taskQueue\QueueDispatcherInterface;
+use oat\tao\model\taskQueue\BatchTaskScheduler;
 use oat\tao\model\taskQueue\Task\TaskInterface;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
 class BulkMoveAllService
 {
+    private const BATCH_SIZE = 50;
     private QueueDispatcherInterface $queueDispatcher;
     private PermissionChecker $permissionChecker;
     private SignatureValidator $signatureValidator;
@@ -66,12 +68,15 @@ class BulkMoveAllService
         string $rootClassUri,
         ?string $aclMode
     ): TaskInterface {
-        [$ids, $destinationClass] = $this->validate($items, $destinationClassUri, $rootClassUri);
+        [$ids, $destinationClass, $containsClasses] = $this->validate($items, $destinationClassUri, $rootClassUri);
 
-        return $this->queueDispatcher->createTask(
+        $scheduler = new BatchTaskScheduler($this->queueDispatcher);
+        return $scheduler->schedule(
+            $ids,
+            $containsClasses ? count($ids) : self::BATCH_SIZE,
             new BulkMoveAll(),
-            [
-                BulkMoveAll::PARAM_IDS => $ids,
+            static fn (array $batch): array => [
+                BulkMoveAll::PARAM_IDS => $batch,
                 BulkMoveAll::PARAM_DESTINATION => $destinationClassUri,
                 BulkMoveAll::PARAM_ACL_MODE => $aclMode,
             ],
@@ -129,7 +134,7 @@ class BulkMoveAllService
     }
 
     /**
-     * @return array{0: string[], 1: core_kernel_classes_Class}
+     * @return array{0: string[], 1: core_kernel_classes_Class, 2: bool}
      */
     private function validate(mixed $items, string $destinationClassUri, string $rootClassUri): array
     {
@@ -146,9 +151,11 @@ class BulkMoveAllService
         }
 
         $rootClass = $this->ontology->getClass($rootClassUri);
+        $containsClasses = false;
         foreach ($ids as $id) {
             $resource = $this->ontology->getResource($id);
             if ($resource->isClass()) {
+                $containsClasses = true;
                 $resourceClass = $this->ontology->getClass($id);
                 $belongsToRoot = $resourceClass->isSubClassOf($rootClass) || $resourceClass->equals($rootClass);
             } else {
@@ -187,6 +194,6 @@ class BulkMoveAllService
             throw new common_exception_Unauthorized('Permission denied to write in the selected class.');
         }
 
-        return [$ids, $destinationClass];
+        return [$ids, $destinationClass, $containsClasses];
     }
 }
