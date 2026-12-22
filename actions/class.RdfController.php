@@ -48,6 +48,7 @@ use oat\tao\model\taskQueue\TaskLogActionTrait;
 use oat\tao\model\controller\SignedFormInstance;
 use oat\tao\model\task\BulkInstanceCopyTask;
 use oat\tao\model\resources\Service\BulkMoveAllService;
+use oat\tao\model\resources\Service\BulkInstanceCopyService;
 use oat\tao\model\resources\Service\ClassDeleter;
 use oat\tao\model\accessControl\PermissionChecker;
 use tao_helpers_form_FormContainer as FormContainer;
@@ -895,11 +896,21 @@ abstract class tao_actions_RdfController extends tao_actions_CommonModule
             ? (string)$this->getRequestParameter('aclMode')
             : null;
 
-        // The `confirmed` request parameter is accepted for forward-compatibility
-        // with a later metadata-confirmation step; its semantics are handled in a
-        // separate task.
-
         try {
+            if (!filter_var($this->getRequestParameter('confirmed'), FILTER_VALIDATE_BOOLEAN)) {
+                $selection = $this->getBulkInstanceCopyService()->normalizeSelection($ids);
+                if ($selection['failures']) {
+                    throw new RuntimeException('Unable to inspect selected resources');
+                }
+                $diff = $this->getCopyMetadataDiff($selection['instances'], $destinationClass);
+                if ($diff) {
+                    return $this->returnJson([
+                        'success' => true,
+                        'data' => ['status' => 'diff', 'data' => array_values($diff)],
+                    ]);
+                }
+            }
+
             $task = $this->getQueueDispatcher()->createTask(
                 new BulkInstanceCopyTask(),
                 [
@@ -1972,6 +1983,26 @@ abstract class tao_actions_RdfController extends tao_actions_CommonModule
     private function getQueueDispatcher(): QueueDispatcherInterface
     {
         return $this->getPsrContainer()->get(QueueDispatcherInterface::SERVICE_ID);
+    }
+
+    protected function getCopyMetadataDiff(array $ids, core_kernel_classes_Class $destinationClass): array
+    {
+        $diff = [];
+        foreach ($ids as $id) {
+            foreach ($this->getResource($id)->getTypes() as $sourceClass) {
+                $properties = $this->getClassService()->getPropertyDiff($sourceClass, $destinationClass);
+                foreach ($properties as $property) {
+                    $diff[$property->getUri()] = ['label' => $property->getLabel()];
+                }
+            }
+        }
+
+        return array_values($diff);
+    }
+
+    private function getBulkInstanceCopyService(): BulkInstanceCopyService
+    {
+        return $this->getPsrContainer()->get(BulkInstanceCopyService::class);
     }
 
     private function getBulkMoveAllService(): BulkMoveAllService

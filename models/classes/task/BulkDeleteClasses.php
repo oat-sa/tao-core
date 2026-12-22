@@ -49,7 +49,8 @@ class BulkDeleteClasses extends AbstractAction implements TaskAwareInterface
             );
             $result = $this->getBulkDeleteAllService()->deleteClasses(
                 $taskParams->getClassIds(),
-                $taskParams->getClassPayloads()
+                $taskParams->getClassPayloads(),
+                $taskParams->getRootClassUri()
             );
 
             return $this->createReport($result);

@@ -30,6 +30,7 @@ define([
     'layout/section',
     'layout/actions/binder',
     'layout/actions/removeNodeRequestData',
+    'layout/actions/buildBulkDeleteRequest',
     'layout/actions/buildBulkExportRequest',
     'layout/permissions',
     'provider/resources',
@@ -50,6 +51,7 @@ define([
     section,
     binder,
     removeNodeRequestData,
+    buildBulkDeleteRequest,
     buildBulkExportRequest,
     permissionsManager,
     resourceProviderFactory,
@@ -435,7 +437,6 @@ define([
          */
         binder.register('removeNodes', function removeNodes(actionContexts) {
             let confirmMessage = '';
-            const data = {};
             const actionTree = actionContexts && actionContexts.tree;
 
             if (!_.isArray(actionContexts)) {
@@ -445,19 +446,7 @@ define([
             const classes = _.filter(actionContexts, { type: 'class' });
             const instances = _.filter(actionContexts, { type: 'instance' });
 
-            data.ids = _.map(actionContexts, function (elem) {
-                return { id: elem.id, signature: elem.signature };
-            });
-            data.classes = _.uniqBy(_.compact(_.map(instances, function (instance) {
-                if (!instance.classUri || !instance.classSignature) {
-                    return null;
-                }
-
-                return {
-                    id: uri.decode(instance.classUri),
-                    signature: instance.classSignature
-                };
-            })), 'id');
+            const data = buildBulkDeleteRequest(actionContexts);
 
             if (actionContexts.length === 1) {
                 confirmMessage = __('Please confirm deletion');
@@ -719,11 +708,6 @@ define([
                     }
                 };
 
-                //a bulk copy may replace the properties of the destination class, ask for a confirmation
-                if (isBulk) {
-                    selectorOptions.confirm = messages.confirmCopy;
-                }
-
                 let destinationClass;
                 const actionTree = actionContext.tree || contexts[0].tree;
                 const refreshTree = () => {
@@ -736,9 +720,17 @@ define([
                     // tokenized CopyTo provider while using the standard task button.
                     selectorOptions.taskQueue = Object.assign(Object.create(taskQueue), {
                         create(url, data) {
-                            return resourceProvider
-                                .copyTo(data.ids, data.destinationClassUri, null, data.aclMode)
+                            const copy = confirmed => resourceProvider
+                                .copyTo(data.ids, data.destinationClassUri, null, data.aclMode, confirmed)
                                 .then(created => {
+                                    if (created && created.status === 'diff') {
+                                        return new Promise((resolveConfirmation, rejectConfirmation) => {
+                                            confirmDialog(messages.confirmCopy, () => resolveConfirmation(copy(true)), () => {
+                                                destinationSelector.taskCreationButton.terminate().reset();
+                                                rejectConfirmation({ copyCancelled: true });
+                                            });
+                                        });
+                                    }
                                     if (!created || !created.task || !created.task.id) {
                                         throw new Error(__('Unable to copy the resources'));
                                     }
@@ -751,6 +743,7 @@ define([
                                         return result;
                                     });
                                 });
+                            return copy(false);
                         }
                     });
                     selectorOptions.taskCreationUrl = this.url;
@@ -842,7 +835,11 @@ define([
 
                         }
                     })
-                    .on('error', reject);
+                    .on('error', err => {
+                        if (!err || !err.copyCancelled) {
+                            reject(err);
+                        }
+                    });
             });
         });
 

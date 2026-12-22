@@ -1,7 +1,7 @@
 /**
  * Copyright (c) 2026 Open Assessment Technologies SA;
  */
-define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provider/jstree'], function ($, _, _treeLib, createBulkSelection, jstreeProvider) {
+define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelection', 'layout/tree/provider/jstree', 'layout/actions/buildBulkDeleteRequest'], function ($, _, _treeLib, createBulkSelection, jstreeProvider, buildBulkDeleteRequest) {
     'use strict';
 
     // Restores a stubbed $.ajax when a test finishes, even when the test failed
@@ -60,6 +60,8 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
             assert.ok($checkbox.prop('checked'), 'empty class remains checked after loading');
             assert.strictEqual(bulk.getBulkSelection()[0].type, 'class', 'actions receive a class');
             assert.strictEqual(bulk.getBulkSelection()[0].signature, 'sig-empty', 'class signature is retained');
+            assert.deepEqual(buildBulkDeleteRequest(bulk.getBulkSelection()).classes,
+                [{id: 'empty', signature: 'sig-empty'}], 'explicit class is included in the deletion payload');
             assert.strictEqual(helper.getActionContext().id, 'empty', 'single class action has its resource id');
             assert.strictEqual(bulk.getSelectionSummary().classes.length, 1, 'class appears in the summary');
             assert.strictEqual(bulk.getSelectionSummary().instances.length, 0, 'class is not an individual instance');
@@ -127,8 +129,8 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
             assert.ok($fixture.find('.bulk-selection-summary-host').hasClass('hidden'), 'empty summary is hidden');
             $one.prop('checked', true).trigger('change');
             $two.prop('checked', true).trigger('change');
-            assert.ok($parent.prop('checked'), 'selecting every member checks the class again');
-            assert.notOk($parent.prop('indeterminate'), 'full selection removes the partial state');
+            assert.notOk($parent.prop('checked'), 'selecting every member leaves the class partial');
+            assert.ok($parent.prop('indeterminate'), 'individual selections keep the partial state');
             done();
         }, 50);
     });
@@ -543,7 +545,7 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
                     assert.equal(selection.filter(function (item) { return item.uri === 'two'; })[0].classLabel, 'Child');
                     assert.equal(selection.filter(function (item) { return item.uri === 'two'; })[0].signature, 'sig-two');
                     assert.ok($parent.prop('checked'), 'parent is checked');
-                    assert.ok($child.prop('checked'), 'subclass is checked');
+                    assert.notOk($child.prop('checked'), 'subclass was not explicitly selected');
                     assert.ok($items.last().prop('checked'), 'loaded subclass resource is checked');
 
                     $items.last().prop('checked', false).trigger('change');
@@ -676,8 +678,8 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         $tree.find('li.node-instance > input.bulk-select-checkbox').each(function () {
             $(this).prop('checked', true).trigger('change');
         });
-        assert.ok($tree.find('li.node-class > input.bulk-select-checkbox').prop('checked'),
-            'a complete DOM marks the class as fully selected');
+        assert.notOk($tree.find('li.node-class > input.bulk-select-checkbox').prop('checked'),
+            'individual selections do not select the class');
 
         // A resource was added beyond the loaded page: the reload shows a
         // partial DOM whose declared count contradicts the cached membership.
@@ -745,7 +747,7 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         assert.equal(contexts.length, 3, 'user selection in tree B republishes the context');
     });
 
-    QUnit.test('manually selecting every loaded resource checks its class', function (assert) {
+    QUnit.test('manually selecting every loaded resource leaves its class partial', function (assert) {
         var $fixture = $('#qunit-fixture');
         var callbacks = {
             onparse: function (html) { return $(html); },
@@ -775,13 +777,18 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         $items.eq(0).prop('checked', true).trigger('change');
         assert.ok($class.prop('indeterminate'), 'one selected resource makes the class partial');
         $items.eq(1).prop('checked', true).trigger('change');
-        assert.ok($class.prop('checked'), 'all selected resources check the class');
-        assert.notOk($class.prop('indeterminate'), 'fully selected class is not partial');
+        assert.notOk($class.prop('checked'), 'individual selections do not select the class');
+        assert.deepEqual($tree.data('jstreeBulkSelection').getBulkSelection().map(function (item) { return item.type; }),
+            ['instance', 'instance'], 'action payload contains only resources');
+        var payload = buildBulkDeleteRequest($tree.data('jstreeBulkSelection').getBulkSelection());
+        assert.deepEqual(payload.classes, [], 'deletion payload does not mark the class for deletion');
+        assert.deepEqual(_.map(payload.ids, 'id'), ['one', 'two'], 'deletion payload contains both selected resources');
+        assert.ok($class.prop('indeterminate'), 'class remains partial');
         $items.eq(0).prop('checked', false).trigger('change');
         assert.ok($class.prop('indeterminate'), 'deselecting one resource makes the class partial');
     });
 
-    QUnit.test('summary shows fully selected classes and only uncovered resources', function (assert) {
+    QUnit.test('summary keeps individually selected resources outside the class list', function (assert) {
         var done = assert.async();
         var $fixture = $('#qunit-fixture');
         var callbacks = {
@@ -822,39 +829,19 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
             select(0, true);
             select(1, true);
             select(2, true);
-            assert.equal($host.find('.selection-summary-classes-title').text(), 'Classes (1)');
-            assert.equal($host.find('.selection-summary-classes li').length, 1);
-            assert.ok($host.find('.selection-summary-classes li').text().includes('Class A'));
-            var icon = $host.find('.selection-summary-classes li .icon-folder')[0];
-            var label = $host.find('.selection-summary-classes li .selection-summary-item-label')[0];
-            assert.ok(icon, 'class uses the existing folder icon');
-            assert.ok(label, 'class label uses the existing summary layout');
-            assert.ok(
-                Math.abs(icon.getBoundingClientRect().top - label.getBoundingClientRect().top) <= 3,
-                'folder icon is aligned with its label'
-            );
-            assert.equal($host.find('.selection-summary-title').text(), 'Individual items (1)');
-            assert.ok($host.find('.selection-summary-individual li').text().includes('B1'));
-            assert.equal($host.find('.selection-summary-count').text(), '3 items and 1 class');
-            assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 3, 'actions still receive resources');
-
-            select(0, false);
-            assert.equal($host.find('.selection-summary-classes li').length, 0, 'partial classes are not listed');
-            assert.equal($host.find('.selection-summary-individual li').length, 2);
+            assert.equal($host.find('.selection-summary-classes li').length, 0, 'individual selections do not list classes');
+            assert.equal($host.find('.selection-summary-individual li').length, 3);
             select(3, true);
-            assert.ok($host.find('.selection-summary-classes li').text().includes('Class B'));
-            assert.equal($host.find('.selection-summary-individual li').length, 1);
-            select(0, true);
-            assert.equal($host.find('.selection-summary-classes li').length, 3, 'fully selected parent and subclasses are listed');
-            assert.equal($host.find('.selection-summary-individual li').length, 0, 'covered resources are not duplicated');
-            assert.equal($host.find('.selection-summary-individual').css('display'), 'none');
+            assert.equal($host.find('.selection-summary-classes li').length, 0);
+            assert.equal($host.find('.selection-summary-individual li').length, 4);
+            assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().length, 4);
             $tree.data('jstreeBulkSelection').clearSelection();
             assert.equal($host.find('.selection-summary-classes li').length, 0, 'clear removes listed classes');
             done();
         }, 50);
     });
 
-    QUnit.test('no gap between Classes and Individual items sections', function (assert) {
+    QUnit.test('individual resource count includes every manually selected item', function (assert) {
         var done = assert.async();
         var $fixture = $('#qunit-fixture');
         var callbacks = {
@@ -892,10 +879,8 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
 
         setTimeout(function () {
             var $host = $fixture.find('.bulk-selection-summary-host');
-            var classesBottom = $host.find('.selection-summary-classes')[0].getBoundingClientRect().bottom;
-            var individualTop = $host.find('.selection-summary-individual')[0].getBoundingClientRect().top;
-            assert.ok(individualTop - classesBottom <= 1, 'individual section follows classes without a gap');
-            assert.equal($host.find('.selection-summary-title').text(), 'Individual items (1)');
+            assert.equal($host.find('.selection-summary-title').text(), 'Individual items (3)');
+            assert.equal($host.find('.selection-summary-individual li').length, 3);
             done();
         }, 50);
     });
@@ -940,7 +925,7 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         }, 50);
     });
 
-    QUnit.test('summary includes fully selected subclasses not loaded in the tree', function (assert) {
+    QUnit.test('summary includes explicitly selected class with unloaded subclass', function (assert) {
         var done = assert.async();
         var $fixture = $('#qunit-fixture');
         var requests = stubDeferredAjax();
@@ -972,11 +957,11 @@ define(['jquery', 'lodash', 'jquery.tree', 'layout/tree/provider/jstreeBulkSelec
         setTimeout(function () {
             try {
                 var $host = $fixture.find('.bulk-selection-summary-host');
-                assert.equal($host.find('.selection-summary-classes li').length, 2,
-                    'fully selected parent and unloaded subclass are listed');
+                assert.equal($host.find('.selection-summary-classes li').length, 1,
+                    'only the explicitly selected parent is listed');
                 assert.deepEqual($host.find('.selection-summary-classes .selection-summary-item-label').map(function () {
                     return $(this).text();
-                }).get().sort(), ['Parent', 'Unloaded child'], 'both selected class labels are retained');
+                }).get().sort(), ['Parent'], 'the selected class label is retained');
                 assert.equal($host.find('.selection-summary-individual li').length, 0);
                 assert.equal($tree.data('jstreeBulkSelection').getBulkSelection().filter(function (item) {
                     return item.type === 'instance';

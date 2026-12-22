@@ -30,6 +30,7 @@ class ResourceTransferCommand
     public const ACL_USE_DESTINATION = 'acl.use.destination';
     public const TRANSFER_MODE_COPY = 'copy';
     public const TRANSFER_MODE_MOVE = 'move';
+    public const OPTION_COPY_TRANSLATIONS = 'option.copyTranslations';
     public const OPTION_INCREMENT_LABEL = 'option.incrementLabel';
     public const OPTION_SELECTED_INSTANCE_URIS = 'option.selectedInstanceUris';
     public const OPTION_INSTANCE_COPY_CALLBACK = 'option.instanceCopyCallback';

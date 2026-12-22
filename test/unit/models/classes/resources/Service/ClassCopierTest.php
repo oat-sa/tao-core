@@ -165,7 +165,8 @@ class ClassCopierTest extends TestCase
      *
      * @return void
      */
-    public function testTransferFiltersSelectedInstancesRecursively(): void
+    /** @dataProvider copyTranslationsProvider */
+    public function testTransferFiltersSelectedInstancesRecursively(bool $copyTranslations): void
     {
         $rootClass = $this->createClass('rootClassUri', 'rootClassLabel');
         $destinationClass = $this->createClass('destinationClassUri', 'destinationLabel');
@@ -249,7 +250,15 @@ class ClassCopierTest extends TestCase
             ->willReturnCallback(
                 static function (
                     ResourceTransferCommand $command
-                ) use (&$transferredInstances): ResourceTransferResult {
+                ) use (
+                    &$transferredInstances,
+                    $copyTranslations
+                ): ResourceTransferResult {
+                    $thisOptions = $command->getOptions();
+                    $expected = $copyTranslations ? [ResourceTransferCommand::OPTION_COPY_TRANSLATIONS => true] : [];
+                    if ($thisOptions !== $expected) {
+                        throw new \LogicException('Translation-family option was not propagated recursively.');
+                    }
                     $transferredInstances[] = [$command->getFrom(), $command->getTo()];
 
                     return new ResourceTransferResult($command->getFrom() . '-copy');
@@ -263,6 +272,7 @@ class ClassCopierTest extends TestCase
             ResourceTransferCommand::ACL_KEEP_ORIGINAL,
             ResourceTransferCommand::TRANSFER_MODE_COPY,
             [
+                ResourceTransferCommand::OPTION_COPY_TRANSLATIONS => $copyTranslations,
                 ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS => [
                     'selectedRootInstanceUri',
                     'selectedChildInstanceUri',
@@ -284,6 +294,11 @@ class ClassCopierTest extends TestCase
             ],
             $transferredInstances
         );
+    }
+
+    public function copyTranslationsProvider(): array
+    {
+        return [[false], [true]];
     }
 
     public function testCopy(): void

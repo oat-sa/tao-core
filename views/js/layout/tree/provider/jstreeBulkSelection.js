@@ -29,10 +29,6 @@ define([
     return function createJstreeBulkSelection($container, options, serverParams, parseTreeResponse, applyPermissions) {
         var catalog = {};
         var classMembers = {};
-        // Only classes whose full membership is known (fetched from the
-        // server, or verified against the loaded tree count) may be
-        // reported as fully selected and cover their items.
-        var completeClassMembers = {};
         var classParents = {};
         var classLabels = {};
         var classMembersComplete = {};
@@ -438,7 +434,6 @@ define([
                     classMembersComplete[classUri] = members !== null;
                     if (members !== null) {
                         classMembers[classUri] = members;
-                        completeClassMembers[classUri] = true;
                     } else {
                         // The DOM view is partial, so it cannot replace the cached
                         // membership. But an authoritative count that contradicts
@@ -489,9 +484,7 @@ define([
                 }).length : _.filter(catalog, function (item) {
                     return isInClass(item.classUri, classUri);
                 }).length;
-                var checked = members && members.length > 0
-                    ? selectedCount === members.length
-                    : !!catalog[classUri];
+                var checked = !!catalog[classUri];
 
                 ensureCheckbox($class)
                     .attr('aria-label', __('Select class %s', classLabels[classUri] || getNodeLabel($class) || __('class')))
@@ -857,9 +850,6 @@ define([
                     });
                 }
                 _.assign(classMembers, result.memberships);
-                _.forEach(result.memberships, function (members, classUri) {
-                    completeClassMembers[classUri] = true;
-                });
                 _.assign(classParents, result.parents);
                 _.assign(classLabels, result.labels);
                 if (!selected) {
@@ -1014,22 +1004,6 @@ define([
                 });
             });
 
-            _.forEach(classMembers, function (members, classUri) {
-                if (completeClassMembers[classUri] && members.length &&
-                    _.every(members, function (itemUri) { return !!catalog[itemUri]; })) {
-                    if (_.some(classes, function (selectedClass) {
-                        return selectedClass.id === classUri || selectedClass.uri === classUri;
-                    })) {
-                        return;
-                    }
-                    classes.push({
-                        uri: classUri,
-                        label: classLabels[classUri],
-                        classLabel: classLabels[classParents[classUri]]
-                    });
-                    _.forEach(members, function (itemUri) { covered[itemUri] = true; });
-                }
-            });
             var individualItems = _.filter(items, function (item) { return !covered[item.uri]; });
 
             return {
@@ -1179,7 +1153,6 @@ define([
                 });
                 if (itemUri && classMembers[itemUri]) {
                     delete classMembers[itemUri];
-                    delete completeClassMembers[itemUri];
                 }
                 if (matchesContextUri(itemUri)) {
                     removedContext = true;

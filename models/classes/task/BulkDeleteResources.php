@@ -49,7 +49,8 @@ class BulkDeleteResources extends AbstractAction implements TaskAwareInterface
             );
             $result = $this->getBulkDeleteAllService()->deleteResources(
                 $taskParams->getResourceIds(),
-                $taskParams->getResourcePayloads()
+                $taskParams->getResourcePayloads(),
+                $taskParams->getRootClassUri()
             );
 
             return $this->createReport($result);

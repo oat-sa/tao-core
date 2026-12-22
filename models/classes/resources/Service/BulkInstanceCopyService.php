@@ -107,7 +107,7 @@ class BulkInstanceCopyService
     }
 
     /**
-     * Copy selected classes and item groups directly into the destination.
+     * Copy selected classes as hierarchies and individual items into the destination.
      * This method is used only by the asynchronous Copy To task.
      *
      * @param string[] $ids
@@ -117,7 +117,7 @@ class BulkInstanceCopyService
      */
     public function copyAllAsync(array $ids, string $destinationClassUri, ?string $aclMode): array
     {
-        $selection = $this->classifyAsyncSelection($ids);
+        $selection = $this->normalizeSelection($ids);
         $result = [
             'succeeded' => 0,
             'failures' => $selection['failures'],
@@ -135,7 +135,7 @@ class BulkInstanceCopyService
      * @param string[] $ids
      * @return array{classes:string[],instances:string[],failures:array<int,array{id:string,message:string}>}
      */
-    private function classifyAsyncSelection(array $ids): array
+    public function normalizeSelection(array $ids): array
     {
         $selection = ['classes' => [], 'instances' => [], 'failures' => []];
         foreach (array_unique(array_map('strval', $ids)) as $id) {
@@ -212,13 +212,23 @@ class BulkInstanceCopyService
         array &$result
     ): void {
         foreach ($classIds as $classId) {
-            $this->copyAsyncGroup([$classId], $classId, $destinationClassUri, $aclMode, null, $result);
+            try {
+                $this->resourceTransfer->transfer(new ResourceTransferCommand(
+                    $classId,
+                    $destinationClassUri,
+                    $aclMode,
+                    ResourceTransferCommand::TRANSFER_MODE_COPY,
+                    [ResourceTransferCommand::OPTION_COPY_TRANSLATIONS => true]
+                ));
+                $result['succeeded']++;
+            } catch (Throwable $exception) {
+                $this->recordAsyncCopyFailure($classId, $destinationClassUri, $exception, $result);
+            }
         }
     }
 
     /**
-     * Group selected items by their own class, without copying ancestor classes.
-     * Items belonging directly to a resource root go straight into the destination.
+     * Copy individually selected items directly, applying the destination schema.
      *
      * @param string[] $instanceIds
      * @param array{succeeded:int,failures:array<int,array{id:string,message:string}>} $result
@@ -229,27 +239,13 @@ class BulkInstanceCopyService
         ?string $aclMode,
         array &$result
     ): void {
-        $groups = [];
-        $rootUris = $this->rootClasses->listUris();
         foreach ($instanceIds as $id) {
             try {
-                $types = $this->getResourceTypes($id);
-                if ($types === null || count($types) !== 1) {
-                    throw new RuntimeException(sprintf('Unable to determine a unique source class for "%s".', $id));
-                }
-                $classUri = $types[0]->getUri();
-                if (in_array($classUri, $rootUris, true)) {
-                    $this->copyInstance($id, $destinationClassUri, $aclMode);
-                    $result['succeeded']++;
-                } else {
-                    $groups[$classUri][] = $id;
-                }
+                $this->copyInstance($id, $destinationClassUri, $aclMode, true);
+                $result['succeeded']++;
             } catch (Throwable $exception) {
                 $this->recordAsyncCopyFailure($id, $destinationClassUri, $exception, $result);
             }
-        }
-        foreach ($groups as $classUri => $ids) {
-            $this->copyAsyncGroup($ids, $classUri, $destinationClassUri, $aclMode, $ids, $result);
         }
     }
 
@@ -269,56 +265,6 @@ class BulkInstanceCopyService
             'failed' => $failed,
             'failures' => $result['failures'],
         ];
-    }
-
-    /**
-     * @param string[] $ids
-     * @param string[]|null $selectedInstanceUris Null means copy the full class tree.
-     * @param array{succeeded:int,failures:array<int,array{id:string,message:string}>} $result
-     */
-    private function copyAsyncGroup(
-        array $ids,
-        string $sourceClassUri,
-        string $destinationClassUri,
-        ?string $aclMode,
-        ?array $selectedInstanceUris,
-        array &$result
-    ): void {
-        $copiedIds = [];
-        try {
-            $options = $selectedInstanceUris !== null
-                ? [
-                    ResourceTransferCommand::OPTION_SELECTED_INSTANCE_URIS => $selectedInstanceUris,
-                    ResourceTransferCommand::OPTION_INSTANCE_COPY_CALLBACK => static function (string $id) use (
-                        &$copiedIds,
-                        &$result
-                    ): void {
-                        if (isset($copiedIds[$id])) {
-                            return;
-                        }
-
-                        $copiedIds[$id] = true;
-                        $result['succeeded']++;
-                    },
-                ]
-                : [];
-            $this->resourceTransfer->transfer(new ResourceTransferCommand(
-                $sourceClassUri,
-                $destinationClassUri,
-                $aclMode,
-                ResourceTransferCommand::TRANSFER_MODE_COPY,
-                $options
-            ));
-            if ($selectedInstanceUris === null) {
-                $result['succeeded'] += count($ids);
-            }
-        } catch (Throwable $exception) {
-            foreach ($ids as $id) {
-                if (!isset($copiedIds[$id])) {
-                    $this->recordAsyncCopyFailure($id, $destinationClassUri, $exception, $result);
-                }
-            }
-        }
     }
 
     /**
@@ -349,27 +295,12 @@ class BulkInstanceCopyService
         );
     }
 
-    /**
-     * @return \core_kernel_classes_Class[]|null
-     */
-    private function getResourceTypes(string $resourceUri): ?array
-    {
-        try {
-            $resource = $this->ontology->getResource($resourceUri);
-            if ($resource->isClass()) {
-                return null;
-            }
-
-            $types = array_values($resource->getTypes());
-
-            return $types === [] ? null : $types;
-        } catch (Throwable) {
-            return null;
-        }
-    }
-
-    private function copyInstance(string $id, string $destinationClassUri, ?string $aclMode): void
-    {
+    private function copyInstance(
+        string $id,
+        string $destinationClassUri,
+        ?string $aclMode,
+        bool $copyTranslations = false
+    ): void {
         if ($this->ontology->getResource($id)->isClass()) {
             throw new RuntimeException(
                 sprintf('%s (uri: %s)', self::MESSAGE_CLASS_NOT_COPYABLE, $id)
@@ -381,7 +312,8 @@ class BulkInstanceCopyService
                 $id,
                 $destinationClassUri,
                 $aclMode,
-                ResourceTransferCommand::TRANSFER_MODE_COPY
+                ResourceTransferCommand::TRANSFER_MODE_COPY,
+                $copyTranslations ? [ResourceTransferCommand::OPTION_COPY_TRANSLATIONS => true] : []
             )
         );
     }

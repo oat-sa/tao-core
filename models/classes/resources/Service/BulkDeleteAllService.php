@@ -23,18 +23,21 @@ declare(strict_types=1);
 namespace oat\tao\model\resources\Service;
 
 use InvalidArgumentException;
+use common_exception_Unauthorized;
+use oat\tao\model\accessControl\PermissionCheckerInterface;
+use oat\tao\model\security\SignatureValidator;
+use oat\tao\model\security\SecurityException;
+use oat\tao\model\task\BulkDeleteSelection;
 use Throwable;
 use oat\generis\model\data\Ontology;
 use oat\generis\model\resource\Contract\ResourceDeleterInterface;
 use oat\tao\model\resources\Contract\ClassDeleterInterface;
-use oat\tao\model\resources\Exception\ClassDeletionException;
-use oat\tao\model\resources\Exception\PartialClassDeletionException;
+use oat\generis\model\resource\exception\ResourceDeletionException;
 use oat\tao\model\task\BulkDeleteResources;
 use oat\tao\model\task\BulkDeleteResourcesParams;
 use oat\tao\model\task\BulkDeleteClasses;
 use oat\tao\model\task\BulkDeleteClassesParams;
 use oat\tao\model\taskQueue\QueueDispatcherInterface;
-use oat\tao\model\taskQueue\BatchTaskScheduler;
 use oat\tao\model\taskQueue\Task\TaskInterface;
 
 /**
@@ -61,7 +64,9 @@ class BulkDeleteAllService
         QueueDispatcherInterface $queueDispatcher,
         Ontology $ontology,
         ClassDeleterInterface $classDeleter,
-        ResourceDeleterInterface $resourceDeleter
+        ResourceDeleterInterface $resourceDeleter,
+        private PermissionCheckerInterface $permissionChecker,
+        private SignatureValidator $signatureValidator
     ) {
         $this->queueDispatcher = $queueDispatcher;
         $this->ontology = $ontology;
@@ -79,65 +84,66 @@ class BulkDeleteAllService
      */
     public function queue(mixed $resources, mixed $classes, string $rootClassUri): TaskInterface
     {
-        $submittedResourceIds = $this->extractQueueIds($resources);
+        $submittedResourceIds = $this->extractIds(is_array($resources) ? $resources : []);
+        if ($submittedResourceIds === []) {
+            throw new InvalidArgumentException(__('No resources or classes to delete.'));
+        }
+        $this->signatureValidator->checkSignatures($resources);
+        foreach ($submittedResourceIds as $id) {
+            $this->assertBelongsToRoot($id, $rootClassUri);
+        }
+        if ($classes !== null && !is_array($classes)) {
+            throw new InvalidArgumentException(__('Selected classes must be an array.'));
+        }
         $classPayloads = $classes === null ? [] : $classes;
         $classIds = is_array($classPayloads) ? $this->extractQueueIds($classPayloads) : [];
         $classIds = array_values(array_unique($classIds));
+        if (array_diff($classIds, $submittedResourceIds) !== []) {
+            throw new InvalidArgumentException(__('Selected classes must be included in the resource ids.'));
+        }
+        foreach ($classIds as $classId) {
+            if (!$this->ontology->getResource($classId)->isClass()) {
+                throw new InvalidArgumentException(__('Selected classes must contain only classes.'));
+            }
+        }
         $resourceIds = $this->filterResourcesIncludedInFullySelectedClasses(
             $submittedResourceIds,
             $classIds
         );
 
-        $resourcePayloads = is_array($resources) ? array_values(array_filter(
-            $resources,
-            static fn (array $resource): bool => in_array($resource['id'], $resourceIds, true)
-        )) : [];
-        $classPayloadsById = is_array($classPayloads)
-            ? array_combine(
-                array_map(static fn (array $class): string => $class['id'], $classPayloads),
-                $classPayloads
-            )
-            : [];
-        $selectedClassPayloads = array_values(array_intersect_key(
-            $classPayloadsById,
-            array_fill_keys($classIds, true)
-        ));
+        return $this->queueDispatcher->createTask(
+            new BulkDeleteSelection(),
+            [
+                'resourceIds' => array_values(array_unique($resourceIds)),
+                'classIds' => $classIds,
+                'rootClassUri' => $rootClassUri,
+            ],
+            __('Deleting resources')
+        );
+    }
 
-        $scheduler = new BatchTaskScheduler($this->queueDispatcher);
-        $firstTask = null;
-        if ($resourcePayloads !== []) {
-            $firstTask = $scheduler->schedule(
-                $resourcePayloads,
-                self::RESOURCE_TASK_BATCH_SIZE,
-                new BulkDeleteResources(),
-                static fn (array $batch): array => [
-                    BulkDeleteResourcesParams::PARAM_RESOURCE_IDS => array_column($batch, 'id'),
-                    BulkDeleteResourcesParams::PARAM_RESOURCE_PAYLOADS => $batch,
-                    BulkDeleteResourcesParams::PARAM_ROOT_CLASS_URI => $rootClassUri,
-                ],
-                __('Deleting resources')
-            );
+    /** Execute all selected batches in one job so status and counts cover the complete selection. */
+    public function deleteSelection(array $resourceIds, array $classIds, string $rootClassUri): array
+    {
+        $result = ['processed' => 0, 'succeeded' => 0, 'failed' => 0, 'failures' => []];
+        foreach (array_chunk($resourceIds, self::RESOURCE_TASK_BATCH_SIZE) as $batch) {
+            $result = $this->mergeResults($result, $this->deleteResources($batch, null, $rootClassUri));
+        }
+        foreach (array_chunk($classIds, self::CLASS_TASK_BATCH_SIZE) as $batch) {
+            $result = $this->mergeResults($result, $this->deleteClasses($batch, null, $rootClassUri));
         }
 
-        if ($selectedClassPayloads !== []) {
-            $classTask = $scheduler->schedule(
-                $selectedClassPayloads,
-                self::CLASS_TASK_BATCH_SIZE,
-                new BulkDeleteClasses(),
-                static fn (array $batch): array => [
-                    BulkDeleteClassesParams::PARAM_CLASS_IDS => array_column($batch, 'id'),
-                    BulkDeleteClassesParams::PARAM_CLASS_PAYLOADS => $batch,
-                    BulkDeleteClassesParams::PARAM_ROOT_CLASS_URI => $rootClassUri,
-                ],
-                __('Deleting classes')
-            );
-            $firstTask ??= $classTask;
-        }
+        return $result;
+    }
 
-        if ($firstTask === null) {
-            throw new \RuntimeException('No resources or classes to delete.');
+    private function mergeResults(array $result, array $batch): array
+    {
+        foreach (['processed', 'succeeded', 'failed'] as $counter) {
+            $result[$counter] += $batch[$counter];
         }
-        return $firstTask;
+        $result['failures'] = array_merge($result['failures'], $batch['failures']);
+
+        return $result;
     }
 
     /**
@@ -205,17 +211,25 @@ class BulkDeleteAllService
      * @param array<int, array{id:string,signature:string}>|null $resourcePayloads
      * @return array{processed:int,succeeded:int,failed:int,failures:array<int,array{id:string,message:string}>}
      */
-    public function deleteResources(array $resourceIds, mixed $resourcePayloads = null): array
-    {
+    public function deleteResources(
+        array $resourceIds,
+        mixed $resourcePayloads = null,
+        ?string $rootClassUri = null
+    ): array {
         $deleted = 0;
         $failures = [];
 
         foreach ($resourceIds as $resourceId) {
             try {
+                if ($rootClassUri !== null) {
+                    $this->assertBelongsToRoot((string) $resourceId, $rootClassUri);
+                }
                 $this->deleteResource((string) $resourceId);
                 $deleted++;
-            } catch (ClassDeletionException | PartialClassDeletionException $exception) {
+            } catch (ResourceDeletionException $exception) {
                 $failures[] = ['id' => (string) $resourceId, 'message' => $exception->getUserMessage()];
+            } catch (SecurityException $exception) {
+                $failures[] = ['id' => (string) $resourceId, 'message' => __('Resource is not part of root class.')];
             } catch (Throwable $exception) {
                 $failures[] = ['id' => (string) $resourceId, 'message' => $exception->getMessage()];
             }
@@ -236,11 +250,11 @@ class BulkDeleteAllService
      * @param array<int, array{id:string,signature:string}>|null $classPayloads
      * @return array{processed:int,succeeded:int,failed:int,failures:array<int,array{id:string,message:string}>}
      */
-    public function deleteClasses(array $classIds, mixed $classPayloads = null): array
+    public function deleteClasses(array $classIds, mixed $classPayloads = null, ?string $rootClassUri = null): array
     {
         $deleted = 0;
         $failures = [];
-        $this->deleteSelectedClasses($classIds, $deleted, $failures);
+        $this->deleteSelectedClasses($classIds, $deleted, $failures, $rootClassUri);
 
         return [
             'processed' => count($classIds),
@@ -280,6 +294,7 @@ class BulkDeleteAllService
         $notIncludedInClassIds = array_fill_keys($resourceIds, true);
 
         foreach ($classIds as $classId) {
+            unset($notIncludedInClassIds[$classId]);
             $class = $this->ontology->getClass($classId);
             foreach ($class->getInstances(false) as $instance) {
                 unset($notIncludedInClassIds[$instance->getUri()]);
@@ -295,10 +310,18 @@ class BulkDeleteAllService
      * @param string[] $classIds
      * @param array<int, array{id:string,message:string}> $failures
      */
-    private function deleteSelectedClasses(array $classIds, int &$deleted, array &$failures): void
-    {
+    private function deleteSelectedClasses(
+        array $classIds,
+        int &$deleted,
+        array &$failures,
+        ?string $rootClassUri
+    ): void {
         foreach ($classIds as $classId) {
             try {
+                if ($rootClassUri !== null) {
+                    $this->assertBelongsToRoot($classId, $rootClassUri);
+                }
+                $this->assertWriteAccess($classId);
                 $class = $this->ontology->getClass($classId);
                 if (!$class->exists()) {
                     $deleted++;
@@ -307,11 +330,13 @@ class BulkDeleteAllService
 
                 $this->classDeleter->delete($class);
                 $deleted++;
-            } catch (ClassDeletionException | PartialClassDeletionException $exception) {
+            } catch (ResourceDeletionException $exception) {
                 $failures[] = [
                     'id' => $classId,
-                    'message' => $exception->getMessage() . ' [' . get_class($exception) . ']'
+                    'message' => $exception->getUserMessage()
                 ];
+            } catch (SecurityException $exception) {
+                $failures[] = ['id' => $classId, 'message' => __('Resource is not part of root class.')];
             } catch (Throwable $exception) {
                 $failures[] = ['id' => $classId, 'message' => $exception->getMessage()];
             }
@@ -367,6 +392,7 @@ class BulkDeleteAllService
      */
     private function deleteResource(string $id): void
     {
+        $this->assertWriteAccess($id);
         $resource = $this->ontology->getResource($id);
         if ($resource->isClass()) {
             $this->classDeleter->delete($this->ontology->getClass($id));
@@ -374,5 +400,25 @@ class BulkDeleteAllService
         }
 
         $this->resourceDeleter->delete($resource);
+    }
+
+    private function assertWriteAccess(string $id): void
+    {
+        if (!$this->permissionChecker->hasWriteAccess($id)) {
+            throw new common_exception_Unauthorized(__('Permission denied to write to resource "%s".', $id));
+        }
+    }
+
+
+    private function assertBelongsToRoot(string $id, string $rootClassUri): void
+    {
+        $rootClass = $this->ontology->getClass($rootClassUri);
+        $resource = $this->ontology->getResource($id);
+        $belongsToRoot = $resource->isClass()
+            ? $this->ontology->getClass($id)->isSubClassOf($rootClass)
+            : $resource->isInstanceOf($rootClass);
+        if (!$belongsToRoot) {
+            throw new SecurityException(sprintf('Resource "%s" is not part of root class "%s".', $id, $rootClassUri));
+        }
     }
 }

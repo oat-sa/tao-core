@@ -102,7 +102,8 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
             $destinationClass,
             $command->keepOriginalAcl(),
             is_array($selectedInstanceUris) ? array_fill_keys($selectedInstanceUris, true) : null,
-            is_callable($instanceCopyCallback) ? $instanceCopyCallback : null
+            is_callable($instanceCopyCallback) ? $instanceCopyCallback : null,
+            !empty($command->getOptions()[ResourceTransferCommand::OPTION_COPY_TRANSLATIONS])
         );
 
         return new ResourceTransferResult($newClass->getUri());
@@ -139,7 +140,8 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
         core_kernel_classes_Class $destinationClass,
         bool $keepOriginalPermission = true,
         ?array $selectedInstanceUris = null,
-        ?callable $instanceCopyCallback = null
+        ?callable $instanceCopyCallback = null,
+        bool $copyTranslations = false
     ): core_kernel_classes_Class {
         if (in_array($class->getUri(), $this->copiedClasses, true)) {
             return $class;
@@ -178,7 +180,8 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
                     $instance->getUri(),
                     $newClassUri,
                     $aclMode,
-                    ResourceTransferCommand::TRANSFER_MODE_COPY
+                    ResourceTransferCommand::TRANSFER_MODE_COPY,
+                    $copyTranslations ? [ResourceTransferCommand::OPTION_COPY_TRANSLATIONS => true] : []
                 )
             );
             if ($instanceCopyCallback !== null && isset($selectedInstanceUris[$instance->getUri()])) {
@@ -190,7 +193,14 @@ class ClassCopier implements ClassCopierInterface, ResourceTransferInterface
             if ($selectedInstanceUris !== null && !$this->containsSelection($subClass, $selectedInstanceUris)) {
                 continue;
             }
-            $this->doCopy($subClass, $newClass, $keepOriginalPermission, $selectedInstanceUris, $instanceCopyCallback);
+            $this->doCopy(
+                $subClass,
+                $newClass,
+                $keepOriginalPermission,
+                $selectedInstanceUris,
+                $instanceCopyCallback,
+                $copyTranslations
+            );
         }
 
         $this->classMetadataMapper->remove($newClass->getProperties());

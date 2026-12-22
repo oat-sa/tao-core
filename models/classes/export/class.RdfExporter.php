@@ -20,6 +20,8 @@
  *
  */
 
+declare(strict_types=1);
+
 use oat\oatbox\event\EventManager;
 use oat\oatbox\service\ServiceManager;
 use oat\tao\model\event\RdfExportEvent;
