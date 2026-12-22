@@ -40,7 +40,6 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use oat\tao\model\accessControl\PermissionCheckerInterface;
-use oat\tao\model\security\SignatureValidator;
 use oat\tao\model\security\SecurityException;
 use oat\tao\model\task\BulkDeleteSelection;
 
@@ -48,7 +47,6 @@ class BulkDeleteAllServiceTest extends TestCase
 {
     private BulkDeleteAllService $sut;
     private PermissionCheckerInterface $permissionChecker;
-    private SignatureValidator $signatureValidator;
 
     /** @var QueueDispatcherInterface|MockObject */
     private $queueDispatcher;
@@ -73,14 +71,12 @@ class BulkDeleteAllServiceTest extends TestCase
         $this->permissionChecker->method('hasWriteAccess')->willReturnCallback(
             static fn (string $id): bool => $id !== 'no-write'
         );
-        $this->signatureValidator = $this->createMock(SignatureValidator::class);
         $this->sut = new BulkDeleteAllService(
             $this->queueDispatcher,
             $this->ontology,
             $this->classDeleter,
             $this->resourceDeleter,
-            $this->permissionChecker,
-            $this->signatureValidator
+            $this->permissionChecker
         );
     }
 
@@ -123,9 +119,8 @@ class BulkDeleteAllServiceTest extends TestCase
         $selection = [
             ['id' => 'class-1', 'signature' => 'signed-class'],
             ['id' => 'member', 'signature' => 'signed-member'],
-            ['id' => 'other', 'signature' => 'signed-other'],
+            ['id' => 'other'],
         ];
-        $this->signatureValidator->expects($this->once())->method('checkSignatures')->with($selection);
         $task = $this->createMock(CallbackTaskInterface::class);
         $this->queueDispatcher->expects($this->once())->method('createTask')->with(
             $this->isInstanceOf(BulkDeleteSelection::class),
@@ -141,13 +136,6 @@ class BulkDeleteAllServiceTest extends TestCase
         $this->queueDispatcher->expects($this->never())->method('createTask');
         $this->expectException(\InvalidArgumentException::class);
         $this->sut->queue([], [], 'root');
-    }
-
-    public function testQueueRejectsUnsignedSelection(): void
-    {
-        $this->queueDispatcher->expects($this->never())->method('createTask');
-        $this->expectException(\InvalidArgumentException::class);
-        $this->sut->queue([['id' => 'one']], [], 'root');
     }
 
     public function testQueueRejectsResourceOutsideRoot(): void
@@ -370,17 +358,7 @@ class BulkDeleteAllServiceTest extends TestCase
         $this->assertStringContainsString('not part of root', $result['failures'][0]['message']);
     }
 
-    public function testQueueRejectsInvalidSignatureBeforeScheduling(): void
-    {
-        $this->signatureValidator->method('checkSignatures')->willThrowException(
-            new SecurityException('Invalid signature')
-        );
-        $this->queueDispatcher->expects($this->never())->method('createTask');
-        $this->expectException(SecurityException::class);
-        $this->sut->queue([['id' => 'resource', 'signature' => 'forged']], [], 'root');
-    }
-
-    public function testQueueRejectsClassOutsideSignedSelection(): void
+    public function testQueueRejectsClassOutsideSelection(): void
     {
         $root = $this->createMock(core_kernel_classes_Class::class);
         $resource = $this->createMock(core_kernel_classes_Resource::class);

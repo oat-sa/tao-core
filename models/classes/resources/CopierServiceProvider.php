@@ -213,7 +213,6 @@ class CopierServiceProvider implements ContainerServiceProviderInterface
                 [
                     service(QueueDispatcherInterface::SERVICE_ID),
                     service(PermissionChecker::class),
-                    service(SignatureValidator::class),
                     service(Ontology::SERVICE_ID),
                     service(ResourceTransferProxy::class),
                     service(LoggerService::SERVICE_ID),

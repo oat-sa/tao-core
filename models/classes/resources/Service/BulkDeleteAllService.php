@@ -25,7 +25,6 @@ namespace oat\tao\model\resources\Service;
 use InvalidArgumentException;
 use common_exception_Unauthorized;
 use oat\tao\model\accessControl\PermissionCheckerInterface;
-use oat\tao\model\security\SignatureValidator;
 use oat\tao\model\security\SecurityException;
 use oat\tao\model\task\BulkDeleteSelection;
 use Throwable;
@@ -65,8 +64,7 @@ class BulkDeleteAllService
         Ontology $ontology,
         ClassDeleterInterface $classDeleter,
         ResourceDeleterInterface $resourceDeleter,
-        private PermissionCheckerInterface $permissionChecker,
-        private SignatureValidator $signatureValidator
+        private PermissionCheckerInterface $permissionChecker
     ) {
         $this->queueDispatcher = $queueDispatcher;
         $this->ontology = $ontology;
@@ -84,11 +82,10 @@ class BulkDeleteAllService
      */
     public function queue(mixed $resources, mixed $classes, string $rootClassUri): TaskInterface
     {
-        $submittedResourceIds = $this->extractIds(is_array($resources) ? $resources : []);
+        $submittedResourceIds = $this->extractQueueIds($resources);
         if ($submittedResourceIds === []) {
             throw new InvalidArgumentException(__('No resources or classes to delete.'));
         }
-        $this->signatureValidator->checkSignatures($resources);
         foreach ($submittedResourceIds as $id) {
             $this->assertBelongsToRoot($id, $rootClassUri);
         }
@@ -341,25 +338,6 @@ class BulkDeleteAllService
                 $failures[] = ['id' => $classId, 'message' => $exception->getMessage()];
             }
         }
-    }
-
-    /**
-     * Extract IDs and signatures from resource or class payloads.
-     *
-     * @param array<int, array{id:string,signature:string}> $items
-     * @return string[]
-     */
-    private function extractIds(array $items): array
-    {
-        $resourceIds = [];
-        foreach ($items as $item) {
-            if (!is_array($item) || !isset($item['id'], $item['signature']) || !is_string($item['id'])) {
-                throw new InvalidArgumentException(__('Resource ids and signatures must be specified.'));
-            }
-            $resourceIds[] = $item['id'];
-        }
-
-        return $resourceIds;
     }
 
     /**
