@@ -47,6 +47,9 @@
     ],
     "type": "tao-extension",
     "extra": {
+        "branch-alias": {
+            "dev-feat/AUT-4774/bulk-export-actions": "56.18.x-dev"
+        },
         "tao-extension-name": "tao",
         "npm-bridge": {
             "arguments": [
