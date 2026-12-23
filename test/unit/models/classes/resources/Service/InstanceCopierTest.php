@@ -57,6 +57,33 @@ class InstanceCopierTest extends TestCase
         $this->sut->withEventManager($this->eventManager);
     }
 
+    public function testBulkFamilyOptionDelegatesToTranslationCopyService(): void
+    {
+        $source = $this->createInstance('original', 'original');
+        $copy = $this->createInstance('copy', 'copy');
+        $destination = $this->createClass($copy, 'original');
+        $this->ontology->method('getResource')->with('original')->willReturn($source);
+        $this->ontology->method('getClass')->with('destination')->willReturn($destination);
+        $familyCopier = $this->createMock(\oat\tao\model\resources\Service\TranslationCopyService::class);
+        $familyCopier->expects($this->once())->method('copy')->with($source, $destination, $this->isType('callable'))
+            ->willReturnCallback(static function ($original, $target, $transfer) {
+                return $transfer($original, $target, static function (): void {
+                });
+            });
+        $this->instanceMetadataCopier->expects($this->once())->method('copy')->with($source, $copy);
+        $sut = new InstanceCopier($this->instanceMetadataCopier, $this->ontology, $familyCopier);
+
+        $result = $sut->transfer(new ResourceTransferCommand(
+            'original',
+            'destination',
+            ResourceTransferCommand::ACL_KEEP_ORIGINAL,
+            ResourceTransferCommand::TRANSFER_MODE_COPY,
+            [ResourceTransferCommand::OPTION_COPY_TRANSLATIONS => true]
+        ));
+
+        $this->assertSame('copy', $result->getDestination());
+    }
+
     /**
      * @dataProvider transferDataProvider
      */

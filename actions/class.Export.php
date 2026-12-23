@@ -13,7 +13,7 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ * Foundation, Inc., 31 Milk St # 960789 Boston, MA 02196 USA.
  *
  * Copyright (c) 2002-2008 (original work) Public Research Centre Henri Tudor & University of Luxembourg
  *                         (under the
@@ -22,10 +22,13 @@
  *                         (under the project TAO-TRANSFER);
  *   2009-2012 (update and modification) Public Research Centre Henri Tudor
  *                         (under the project TAO-SUSTAIN & TAO-DEV);
- *   2013-2018 (update and modification) Open Assessment Technologies SA;
+ *   2013-2026 (update and modification) Open Assessment Technologies SA;
  */
 
+declare(strict_types=1);
+
 use oat\generis\model\OntologyAwareTrait;
+use oat\tao\model\export\Form\BulkExportFormModifier;
 use oat\oatbox\log\LoggerAwareTrait;
 use oat\tao\model\resources\SecureResourceServiceInterface;
 use oat\tao\model\task\ExportByHandler;
@@ -59,6 +62,28 @@ class tao_actions_Export extends tao_actions_CommonModule
             && trim($this->getRequestParameter('uri')) !== ''
         ) {
             $formData['instance'] = $this->getResource(tao_helpers_Uri::decode($this->getRequestParameter('uri')));
+        }
+
+        $bulkInstances = [];
+        $bulkParameter = $this->hasRequestParameter('bulkInstances') ? 'bulkInstances' : 'instances';
+        if (
+            $this->hasRequestParameter($bulkParameter)
+            && trim((string)$this->getRequestParameter($bulkParameter)) !== ''
+        ) {
+            $bulkInstances = $this->getBulkInstances($bulkParameter);
+        }
+
+        if (!empty($bulkInstances)) {
+            $formData['items'] = $bulkInstances;
+            $formData['export_mode'] = 'bulk';
+            $formData['instance'] = $formData['instance'] ?? $bulkInstances[0];
+
+            if ($this->hasRequestParameter('selection')) {
+                $selection = json_decode(urldecode((string)$this->getRequestParameter('selection')), true);
+                if (is_array($selection)) {
+                    $formData['export_selection'] = $selection;
+                }
+            }
         }
 
         $formData['id'] = $this->getRequestParameter('id');
@@ -148,7 +173,16 @@ class tao_actions_Export extends tao_actions_CommonModule
         core_kernel_classes_Resource $selectedResource,
         array $formData
     ): tao_actions_form_Export {
-        return new tao_actions_form_Export($handlers, $exporter->getExportForm($selectedResource), $formData);
+        $options = [];
+        if (($formData['export_mode'] ?? null) === 'bulk') {
+            $options[tao_helpers_form_FormContainer::FORM_MODIFIERS] = [BulkExportFormModifier::class];
+            $options[BulkExportFormModifier::OPTION_CONTEXT] = [
+                'resources' => $formData['items'],
+                'selection' => $formData['export_selection'] ?? null,
+            ];
+        }
+
+        return new tao_actions_form_Export($handlers, $exporter->getExportForm($selectedResource), $formData, $options);
     }
 
     /**
@@ -194,6 +228,50 @@ class tao_actions_Export extends tao_actions_CommonModule
     private function getSecureResourceService(): SecureResourceServiceInterface
     {
         return $this->getServiceLocator()->get(SecureResourceServiceInterface::SERVICE_ID);
+    }
+
+    /**
+     * Returns the resources selected in bulk mode, from the `instances`
+     * request parameter (JSON array of encoded URIs, same convention as the
+     * export form submit).
+     *
+     * An empty decoded array yields an empty result instead of an error: the
+     * legacy export form submits `instances=%5B%5D` when it has neither the
+     * bulk hidden input nor `instances_*` checkboxes, and such a submission
+     * must keep going through the legacy filename/resource export path.
+     *
+     * @return core_kernel_classes_Resource[]
+     * @throws common_exception_MissingParameter
+     */
+    private function getBulkInstances(string $parameter): array
+    {
+        $rawInstances = (string)$this->getRequestParameter($parameter);
+        $decoded = json_decode(urldecode($rawInstances));
+
+        if (!is_array($decoded)) {
+            throw new common_exception_MissingParameter('instances');
+        }
+
+        $uris = [];
+        foreach ($decoded as $encodedUri) {
+            $uri = tao_helpers_Uri::decode((string)$encodedUri);
+            if ($uri !== '' && !in_array($uri, $uris, true)) {
+                $uris[] = $uri;
+            }
+        }
+
+        if (empty($uris)) {
+            return [];
+        }
+
+        $this->getSecureResourceService()->validatePermissions($uris, ['READ']);
+
+        $resources = [];
+        foreach ($uris as $uri) {
+            $resources[] = $this->getResource($uri);
+        }
+
+        return $resources;
     }
 
     /**

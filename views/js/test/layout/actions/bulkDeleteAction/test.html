@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Layout Test - bulk delete action</title>
+    <base href="../../../../../" />
+    <link rel="stylesheet" href="js/lib/qunit/qunit.css">
+    <script src="js/lib/qunit/qunit.js"></script>
+    <script src="js/lib/require.js"></script>
+    <script>
+        QUnit.config.autostart = false;
+        require(['/tao/ClientConfig/config'], function () {
+            require.config({map: {'*': {
+                'ui/dialog/confirm': 'test/layout/actions/bulkDeleteAction/confirmStub',
+                'ui/taskQueueButton/standardButton': 'test/layout/actions/bulkDeleteAction/taskButtonStub'
+            }}});
+            require(['test/layout/actions/bulkDeleteAction/test'], function () { QUnit.start(); });
+        });
+    </script>
+</head>
+<body><div id="qunit"></div><div id="qunit-fixture"></div></body>
+</html>

@@ -40,16 +40,21 @@ use oat\tao\model\resources\Contract\InstanceMetadataCopierInterface;
 
 class InstanceCopier implements InstanceCopierInterface, ResourceTransferInterface
 {
+    private ?TranslationCopyService $translationCopyService;
     private InstanceMetadataCopierInterface $instanceMetadataCopier;
     private InstanceContentCopierInterface $instanceContentCopier;
     private PermissionCopierInterface $permissionCopier;
     private Ontology $ontology;
     private EventManager $eventManager;
 
-    public function __construct(InstanceMetadataCopierInterface $instanceMetadataCopier, Ontology $ontology)
-    {
+    public function __construct(
+        InstanceMetadataCopierInterface $instanceMetadataCopier,
+        Ontology $ontology,
+        ?TranslationCopyService $translationCopyService = null
+    ) {
         $this->instanceMetadataCopier = $instanceMetadataCopier;
         $this->ontology = $ontology;
+        $this->translationCopyService = $translationCopyService;
     }
 
     public function withInstanceContentCopier(InstanceContentCopierInterface $instanceContentCopier): void
@@ -82,7 +87,30 @@ class InstanceCopier implements InstanceCopierInterface, ResourceTransferInterfa
     {
         $instance = $this->ontology->getResource($command->getFrom());
         $destinationClass = $this->ontology->getClass($command->getTo());
-        $newInstance = $this->doCopy($instance, $destinationClass, $command->keepOriginalAcl(), $command->getOptions());
+        $options = $command->getOptions();
+        if (!empty($options[ResourceTransferCommand::OPTION_COPY_TRANSLATIONS])) {
+            if ($this->translationCopyService === null) {
+                throw new RuntimeException('Translation copy service is not configured.');
+            }
+            unset($options[ResourceTransferCommand::OPTION_COPY_TRANSLATIONS]);
+            $newInstance = $this->translationCopyService->copy(
+                $instance,
+                $destinationClass,
+                fn(
+                    core_kernel_classes_Resource $source,
+                    core_kernel_classes_Class $destination,
+                    callable $track
+                ): core_kernel_classes_Resource => $this->doCopy(
+                    $source,
+                    $destination,
+                    $command->keepOriginalAcl(),
+                    $options,
+                    $track
+                )
+            );
+        } else {
+            $newInstance = $this->doCopy($instance, $destinationClass, $command->keepOriginalAcl(), $options);
+        }
 
         return new ResourceTransferResult($newInstance->getUri());
     }
@@ -98,7 +126,8 @@ class InstanceCopier implements InstanceCopierInterface, ResourceTransferInterfa
         core_kernel_classes_Resource $instance,
         core_kernel_classes_Class $destinationClass,
         bool $keepOriginalPermissions = true,
-        array $options = []
+        array $options = [],
+        ?callable $onCreated = null
     ): core_kernel_classes_Resource {
         $newInstance = $destinationClass->createInstance($this->getNewLabel($instance, $options));
 
@@ -112,6 +141,9 @@ class InstanceCopier implements InstanceCopierInterface, ResourceTransferInterfa
             );
         }
 
+        if ($onCreated !== null) {
+            $onCreated($newInstance);
+        }
         $this->instanceMetadataCopier->copy($instance, $newInstance);
 
         if (isset($this->instanceContentCopier)) {

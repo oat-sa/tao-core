@@ -176,37 +176,40 @@ define(['lodash', 'i18n', 'util/url', 'core/promise', 'core/dataProvider/request
             },
 
             /**
-             * Copy a resource into another class
-             * @param {String} uri - the resource to copy
+             * Copy a resource, or a set of resources, to a destination class
+             * @param {String|Object[]} uri - the resource to copy, or the list of resources to copy in bulk as {id, signature} objects
              * @param {String} destinationClassUri - the destination class
-             * @param {String} signature - the signature for the uri
-             * @param {String} aclMode - the ACL policy to follow with the new resource
-             * @returns {Promise<Object>} resolves with the data of the new resource
+             * @param {String} [signature] - the signature for the uri (single resource copy only)
+             * @param {String} [aclMode] - the ACL policy to follow with the new resource
+             * @param {Boolean} [confirmed] - bulk copy only: set to true to confirm a metadata diff (defaults to false)
+             * @returns {Promise<Object>} resolves with the data of the new resource(s)
              */
-            copyTo: function copyTo(uri, destinationClassUri, signature, aclMode) {
+            copyTo: function copyTo(uri, destinationClassUri, signature, aclMode, confirmed) {
+                const params = {
+                    destinationClassUri,
+                    aclMode
+                };
+
+                if (_.isArray(uri)) {
+                    params.ids = uri;
+                    params.confirmed = confirmed === true;
+                } else {
+                    params.uri = uri;
+                    params.signature = signature;
+                }
+
                 if (_.isEmpty(config.copyTo.url)) {
                     return Promise.reject('Please define the action URL');
                 }
-                if (_.isEmpty(uri)) {
+                if (_.isEmpty(uri) || _.some(uri, _.isEmpty)) {
                     return Promise.reject('The URI of the resource to copy must be defined');
                 }
                 if (_.isEmpty(destinationClassUri)) {
                     return Promise.reject('The URI of the destination class must be defined');
                 }
+
                 // dataProvider request must be tokenised in this case (noToken=false)
-                return request(
-                    config.copyTo.url,
-                    {
-                        uri,
-                        destinationClassUri,
-                        signature,
-                        aclMode
-                    },
-                    'POST',
-                    null,
-                    true,
-                    false
-                );
+                return request(config.copyTo.url, params, 'POST', null, true, false);
             },
 
             /**

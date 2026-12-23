@@ -29,10 +29,6 @@ define([
     return function createJstreeBulkSelection($container, options, serverParams, parseTreeResponse, applyPermissions) {
         var catalog = {};
         var classMembers = {};
-        // Only classes whose full membership is known (fetched from the
-        // server, or verified against the loaded tree count) may be
-        // reported as fully selected and cover their items.
-        var completeClassMembers = {};
         var classParents = {};
         var classLabels = {};
         var classMembersComplete = {};
@@ -47,6 +43,12 @@ define([
         var lastNodeContextStale = false;
         var disabledContentActions = {};
         var multiSelectDisableThreshold = 2;
+        //persistent override: an export form is loaded in the content block
+        var actionContentVisible = false;
+        var actionContentOwner = 0;
+        //temporary override: a move/copy destination selector is loaded in the
+        //content block, cleared as soon as the tree reload settles
+        var tempContentVisible = false;
 
         function getClassMeta($instanceLi) {
             var $classLi = $instanceLi.parent().closest('li.node-class').first();
@@ -66,7 +68,11 @@ define([
                 classLabel = $.trim($classAnchor.attr('title') || $classAnchor.text());
             }
 
-            return {classUri: classUri, classLabel: classLabel};
+            return {
+                classUri: classUri,
+                classLabel: classLabel,
+                classSignature: $classLi.data('signature')
+            };
         }
 
         function getBulkSelection() {
@@ -214,7 +220,7 @@ define([
                 return;
             }
 
-            if (count > 0) {
+            if (count > 0 && !actionContentVisible && !tempContentVisible) {
                 $host.removeClass('hidden');
                 $contentBlock.addClass('bulk-selection-content-hidden');
             } else {
@@ -258,7 +264,7 @@ define([
         function restrictTreeActions(actionContext) {
             var allowedBindings = [
                 'removeNode', 'removeNodes', 'deleteItem', 'deleteItemClass',
-                'duplicateNode', 'copyTo', 'copyClassTo', 'moveTo'
+                'duplicateNode', 'bulkDuplicate', 'copyTo', 'copyClassTo', 'moveTo', 'export'
             ];
 
             if (!_.size(catalog) || !actionContext || actionContext.tree !== $container[0]) {
@@ -266,9 +272,10 @@ define([
             }
             getSectionPanel().find('.tree-action-bar .action').each(function () {
                 var action = actionManagerRef.getBy(this.id);
-                if (action && !_.includes(allowedBindings, action.binding) &&
-                    !/(^|-)export(-|$)/i.test(action.id)) {
-                    action.state.hidden = true;
+                //export actions keep their legacy load binding on purpose:
+                //preserve every *export* action instead of only item-export
+                if (action && !/(^|-)export(-|$)/i.test(action.id) && !_.includes(allowedBindings, action.binding)) {
+                    return action.state.hidden = true;
                 }
             });
         }
@@ -351,9 +358,12 @@ define([
                 // Include the node label: a bare "Select resource" name is not
                 // distinguishable when tabbing through the tree (WCAG 2.1).
                 $checkbox = $('<input type="checkbox" class="bulk-select-checkbox"/>')
-                    .attr('aria-label', __('Select resource %s', getNodeLabel($li) || __('resource')));
+                    .attr('aria-label', __('Select resource %s', getNodeLabel($li) || __('resource')))
+                    .attr('tabindex', '-1');
                 $anchor.after($checkbox);
             }
+
+            $checkbox.attr('tabindex', '-1');
 
             return $checkbox;
         }
@@ -424,7 +434,6 @@ define([
                     classMembersComplete[classUri] = members !== null;
                     if (members !== null) {
                         classMembers[classUri] = members;
-                        completeClassMembers[classUri] = true;
                     } else {
                         // The DOM view is partial, so it cannot replace the cached
                         // membership. But an authoritative count that contradicts
@@ -475,7 +484,7 @@ define([
                 }).length : _.filter(catalog, function (item) {
                     return isInClass(item.classUri, classUri);
                 }).length;
-                var checked = !!members && members.length > 0 && selectedCount === members.length;
+                var checked = !!catalog[classUri];
 
                 ensureCheckbox($class)
                     .attr('aria-label', __('Select class %s', classLabels[classUri] || getNodeLabel($class) || __('class')))
@@ -511,6 +520,12 @@ define([
                 var item = catalog[itemUri];
                 var classUri = item && item.classUri;
                 var knownMembers = classMembers[classUri];
+
+                // Explicitly selected empty classes are resources in their own
+                // right; instance membership cannot determine their existence.
+                if (item.type === 'class') {
+                    return;
+                }
 
                 if (loadedUris[itemUri]) {
                     var currentClassUri = parentClassByUri[itemUri];
@@ -563,6 +578,18 @@ define([
             }
         }
 
+        function removeSelectedResource(itemUri) {
+            var item = catalog[itemUri];
+            var classUri = item && item.type === 'instance' ? item.classUri : itemUri;
+            delete catalog[itemUri];
+            _.forEach(catalog, function (selectedItem, selectedUri) {
+                if (selectedItem.type === 'class' &&
+                    (isInClass(classUri, selectedUri) || _.includes(classMembers[selectedUri] || [], itemUri))) {
+                    delete catalog[selectedUri];
+                }
+            });
+        }
+
         function setSelected($li, selected) {
             var itemUri = $li.data('uri');
             var label;
@@ -572,6 +599,7 @@ define([
                 return;
             }
 
+            clearContentReveal();
             label = $.trim($li.children('a').first().attr('title') || $li.children('a').first().text());
             classMeta = getClassMeta($li);
 
@@ -584,24 +612,27 @@ define([
                     label: label,
                     type: 'instance',
                     classUri: classMeta.classUri,
-                    classLabel: classMeta.classLabel
+                    classLabel: classMeta.classLabel,
+                    classSignature: classMeta.classSignature
                 };
             } else {
-                delete catalog[itemUri];
+                removeSelectedResource(itemUri);
             }
 
             syncDom();
             emitChange(true);
         }
 
-        function loadClassSelection(classUri, classLabel, load) {
+        function loadClassSelection(classUri, classLabel, load, classSignature) {
             var resources = {};
             var memberships = {};
             var parents = {};
             var labels = {};
+            var signatures = {};
             var completed = {};
             var stagedPermissions = [];
             var pageSize = 30;
+            signatures[classUri] = classSignature;
 
             function decodeLabel(label) {
                 var textarea = document.createElement('textarea');
@@ -727,7 +758,8 @@ define([
                                 label: decodeLabel(node.data),
                                 type: 'instance',
                                 classUri: currentUri,
-                                classLabel: currentLabel
+                                classLabel: currentLabel,
+                                classSignature: signatures[currentUri]
                             };
                             members.push(itemUri);
                             return false;
@@ -749,8 +781,10 @@ define([
                                 seenClasses[attributes['data-uri']] = true;
                                 childClasses.push({
                                     uri: attributes['data-uri'],
-                                    label: decodeLabel(node.data)
+                                    label: decodeLabel(node.data),
+                                    signature: attributes['data-signature']
                                 });
+                                signatures[attributes['data-uri']] = attributes['data-signature'];
                             }
                         });
                         if (invalid) {
@@ -782,6 +816,7 @@ define([
                     memberships: memberships,
                     parents: parents,
                     labels: labels,
+                    signatures: signatures,
                     permissions: stagedPermissions
                 };
             });
@@ -802,7 +837,7 @@ define([
             activeLoad = load;
             loading = true;
             syncDom();
-            loadClassSelection(classUri, classLabel, load).done(function (result) {
+            loadClassSelection(classUri, classLabel, load, $class.data('signature')).done(function (result) {
                 if (version !== selectionVersion || load.aborted) {
                     return;
                 }
@@ -815,11 +850,40 @@ define([
                     });
                 }
                 _.assign(classMembers, result.memberships);
-                _.forEach(result.memberships, function (members, classUri) {
-                    completeClassMembers[classUri] = true;
-                });
                 _.assign(classParents, result.parents);
                 _.assign(classLabels, result.labels);
+                if (!selected) {
+                    removeSelectedResource(classUri);
+                }
+                _.forEach(catalog, function (item, itemUri) {
+                    if (item.type === 'class' && isInClass(itemUri, classUri)) {
+                        delete catalog[itemUri];
+                    }
+                });
+                if (selected && !result.memberships[classUri].length) {
+                    catalog[classUri] = {
+                        id: classUri,
+                        uri: classUri,
+                        signature: $class.data('signature'),
+                        rootClassUri: options.rootClassUri,
+                        label: classLabel,
+                        type: 'class',
+                        classUri: classUri,
+                        classLabel: classLabels[classParents[classUri]] || ''
+                    };
+                }
+                if (selected && result.memberships[classUri].length) {
+                    catalog[classUri] = {
+                        id: classUri,
+                        uri: classUri,
+                        signature: $class.data('signature'),
+                        rootClassUri: options.rootClassUri,
+                        label: classLabel,
+                        type: 'class',
+                        classUri: classParents[classUri],
+                        classLabel: classLabels[classParents[classUri]] || ''
+                    };
+                }
                 _.forEach(result.memberships[classUri], function (itemUri) {
                     if (selected) {
                         catalog[itemUri] = result.resources[itemUri];
@@ -827,6 +891,13 @@ define([
                         delete catalog[itemUri];
                     }
                 });
+                // Drop the content overrides only once the load actually
+                // succeeded: a form opened while the request was pending (e.g.
+                // an export form) must not be wiped by a failed selection, and
+                // the summary must be restored before emitChange() publishes
+                // the context (the contextchange listener keeps the mounted
+                // form only while the summary is visible).
+                clearContentReveal();
                 emitChange(true);
             }).fail(function () {
                 if (version === selectionVersion) {
@@ -846,6 +917,7 @@ define([
 
         function clearSelection() {
             selectionVersion++;
+            clearContentReveal();
             catalog = {};
             if (activeLoad) {
                 // Release the selection lock immediately and stop scheduling
@@ -862,29 +934,35 @@ define([
         }
 
         function unselect(itemUri) {
-            delete catalog[itemUri];
+            clearContentReveal();
+            removeSelectedResource(itemUri);
             syncDom();
             emitChange(true);
         }
 
-        function updateSummaryList(list, items) {
+        function updateSummaryList(list, items, isClass) {
             if (!list || !list.is('rendered')) {
                 return;
             }
-            list.setNodes([]);
+            list.setNodes({});
             list.update({nodes: items, total: items.length});
             list.getElement().find('li').each(function (index) {
                 var $anchor = $(this).children('a');
                 var $icon = $anchor.children('span').first();
                 var $text = $('<span class="selection-summary-item-text"></span>');
                 $text.append($('<span class="selection-summary-item-label"></span>').text(items[index].label));
-                if (items[index].classLabel) {
+                if (!isClass && items[index].classLabel) {
                     $text.append(
                         $('<span class="selection-summary-item-class selection-summary-folder"></span>')
                             .text(items[index].classLabel)
                     );
                 }
                 $anchor.empty().append($icon, $text);
+                if (isClass) {
+                    var count = (classMembers[items[index].uri] || []).length;
+                    $anchor.append($('<span class="selection-summary-class-count"></span>')
+                        .text(count === 1 ? __('%d item', count) : __('%d items', count)));
+                }
             });
         }
 
@@ -908,50 +986,64 @@ define([
             return __('Individual resources (%d)', count);
         }
 
-        function updateSummary() {
-            var items = getBulkSelection();
-            var $host = getSummaryHost();
+        function getSelectionSummary() {
+            var items = _.filter(getBulkSelection(), {type: 'instance'});
             var covered = {};
-            var classes = [];
+            var classes = _.filter(getBulkSelection(), {type: 'class'});
 
-            _.forEach(classMembers, function (members, classUri) {
-                if (completeClassMembers[classUri] && members.length &&
-                    _.every(members, function (itemUri) { return !!catalog[itemUri]; })) {
-                    classes.push({
-                        uri: classUri,
-                        label: classLabels[classUri],
-                        classLabel: classLabels[classParents[classUri]]
-                    });
-                    _.forEach(members, function (itemUri) { covered[itemUri] = true; });
-                }
+            _.forEach(classes, function (selectedClass) {
+                _.forEach(classMembers[selectedClass.id] || [], function (itemUri) {
+                    covered[itemUri] = true;
+                });
+                _.forEach(classParents, function (parentUri, childUri) {
+                    if (isInClass(childUri, selectedClass.id)) {
+                        _.forEach(classMembers[childUri] || [], function (itemUri) {
+                            covered[itemUri] = true;
+                        });
+                    }
+                });
             });
+
             var individualItems = _.filter(items, function (item) { return !covered[item.uri]; });
+
+            return {
+                classes: classes,
+                instances: individualItems,
+                total: items.length
+            };
+        }
+
+        function updateSummary() {
+            var $host = getSummaryHost();
+            var selection = getSelectionSummary();
+            var classes = selection.classes;
+            var individualItems = selection.instances;
             var resourceCount;
 
             switch (getSectionId()) {
                 case 'manage_items':
-                    resourceCount = items.length === 1 ? __('%d item', items.length) : __('%d items', items.length);
+                    resourceCount = __.p('%d item', '%d items', selection.total);
                     break;
                 case 'manage_tests':
-                    resourceCount = items.length === 1 ? __('%d test', items.length) : __('%d tests', items.length);
+                    resourceCount = __.p('%d test', '%d tests', selection.total);
                     break;
                 case 'media_manager':
-                    resourceCount = __('%d media', items.length);
+                    resourceCount = __('%d media', selection.total);
                     break;
                 default:
-                    resourceCount = items.length === 1 ? __('%d resource', items.length) : __('%d resources', items.length);
+                    resourceCount = __.p('%d resource', '%d resources', selection.total);
             }
             $host.find('.selection-summary-count').text(classes.length
-                ? __('%s and %s', resourceCount, classes.length === 1
-                    ? __('%d class', classes.length) : __('%d classes', classes.length))
+                ? __('%s and %s', resourceCount, __.p('%d class', '%d classes', classes.length))
                 : resourceCount);
             $host.find('.selection-summary-classes-title').text(__('Classes (%d)', classes.length));
             $host.find('.selection-summary-title').text(getIndividualTitle(individualItems.length));
             $host.find('.selection-summary-classes').toggle(classes.length > 0);
             $host.find('.selection-summary-individual').toggle(individualItems.length > 0);
+            $host.find('.selection-summary-classes').toggleClass('has-individual-items', individualItems.length > 0);
 
-            updateSummaryList(summary, individualItems);
-            updateSummaryList(classSummary, classes);
+            updateSummaryList(summary, individualItems, false);
+            updateSummaryList(classSummary, classes, true);
         }
 
         function initSummary() {
@@ -989,6 +1081,7 @@ define([
                 nodes: {nodes: [], total: 0},
                 icon: options.icon || 'item',
                 multiple: false,
+                pageSize: 100000,
                 preventSelection: function () { return true; }
             }).on('render', updateSummary);
             classSummary = resourceListFactory($host.find('.selection-summary-classes .container-content'), {
@@ -1040,7 +1133,12 @@ define([
                     // subtree: the staged results can no longer be trusted.
                     affectsActiveLoad = true;
                 }
-                var removedUris = (classMembers[itemUri] || [itemUri]).slice();
+                var removedUris = (classMembers[itemUri] || []).concat(itemUri);
+                _.forEach(catalog, function (item, selectedUri) {
+                    if (item.type === 'class' && isInClass(selectedUri, itemUri)) {
+                        removedUris.push(selectedUri);
+                    }
+                });
                 _.forEach(removedUris, function (removedUri) {
                     if (removedUri && catalog[removedUri]) {
                         delete catalog[removedUri];
@@ -1055,7 +1153,6 @@ define([
                 });
                 if (itemUri && classMembers[itemUri]) {
                     delete classMembers[itemUri];
-                    delete completeClassMembers[itemUri];
                 }
                 if (matchesContextUri(itemUri)) {
                     removedContext = true;
@@ -1074,14 +1171,32 @@ define([
                 }
             }
             if (changed) {
+                // The deletion removed resources from the current selection:
+                // drop the content overrides so the panel shows the updated
+                // selection summary. A deletion that does not touch the
+                // selection (e.g. an unrelated resource deleted while an
+                // export form is open) keeps the overrides intact.
+                clearContentReveal();
                 syncDom();
                 emitChange();
             }
         }
 
+        /**
+         * Detects selection callbacks raised by jquery.tree.js while its
+         * reselect() operation restores the previous selection after a reload.
+         *
+         * @param {Object} [tree] - the jsTree instance given to onselect
+         * @returns {Boolean}
+         */
+        function isReloadDrivenReselect(tree) {
+            return !!(tree && tree.isReselecting);
+        }
+
         function attach(treeCallbacks, actionManager) {
             var userOnparse = treeCallbacks.onparse;
             var userOnload = treeCallbacks.onload;
+            var userOnselect = treeCallbacks.onselect;
 
             // The tree can be re-initialized on the same container while the
             // underlying jsTree instance is kept. Bind the action manager
@@ -1138,13 +1253,36 @@ define([
                 return $node;
             };
 
+            // A real tree reload reselects the previously selected row BEFORE
+            // the onload callback fires (jquery.tree.js "RESELECT PREVIOUSLY
+            // SELECTED"). While the persistent export-form override is
+            // mounted, that reload-driven reselection must neither republish
+            // the bulk context (change.taotree) nor re-run the row actions:
+            // controller/main.js replaces the mounted form with an empty
+            // container on a multi-selection context change when the
+            // selection summary is hidden by the override. Skipping the
+            // reselect callback keeps the mounted form; a genuine user click
+            // always runs with settings.selected === false and keeps the
+            // full provider behavior.
+            treeCallbacks.onselect = function (node, tree) {
+                if (actionContentVisible && isReloadDrivenReselect(tree)) {
+                    return false;
+                }
+                if (_.isFunction(userOnselect)) {
+                    return userOnselect.apply(this, arguments);
+                }
+            };
+
             treeCallbacks.onload = function (tree) {
                 userOnload.call(this, tree);
                 syncDomAndSummary();
                 initSummary();
                 syncContentActions();
                 // Restore the selection summary once the tree reload settles,
-                // e.g. after a Move To / Copy To action yields the panel.
+                // e.g. after a Move To / Copy To action yields the panel: the
+                // temporary destination-selector reveal no longer applies. The
+                // persistent export-form override is left untouched.
+                tempContentVisible = false;
                 syncRightPanel();
             };
 
@@ -1184,7 +1322,7 @@ define([
                         actionManagerRef.getBy(this.id);
 
                     if (action && _.includes(['moveTo', 'copyTo', 'copyClassTo'], action.binding)) {
-                        showActionContent();
+                        revealActionContent();
                     }
                 });
 
@@ -1197,17 +1335,60 @@ define([
 
             $container.data('jstreeBulkSelection', {
                 getBulkSelection: getBulkSelection,
+                getSelectionSummary: getSelectionSummary,
                 clearSelection: clearSelection,
                 unselect: unselect,
                 removeSelected: removeFromCatalogByNodes,
                 showActionContent: showActionContent,
+                restoreSelectionSummary: restoreSelectionSummary,
                 afterNodesLoaded: syncDomAndSummary
             });
         }
 
         function showActionContent() {
+            actionContentOwner++;
+            actionContentVisible = true;
             getSummaryHost().addClass('hidden');
             getContentBlock().removeClass('bulk-selection-content-hidden');
+
+            return actionContentOwner;
+        }
+
+        function restoreSelectionSummary(owner) {
+            if (owner !== undefined && owner !== actionContentOwner) {
+                return false;
+            }
+
+            actionContentOwner++;
+            actionContentVisible = false;
+            tempContentVisible = false;
+            syncRightPanel();
+
+            return true;
+        }
+
+        /**
+         * Temporarily reveals the content block for a move/copy destination
+         * selector. Unlike the persistent export-form override, this is
+         * cleared by treeCallbacks.onload()/syncRightPanel() once the tree
+         * reload settles, restoring the selection summary.
+         */
+        function revealActionContent() {
+            actionContentOwner++;
+            actionContentVisible = false;
+            tempContentVisible = true;
+            getSummaryHost().addClass('hidden');
+            getContentBlock().removeClass('bulk-selection-content-hidden');
+        }
+
+        /**
+         * Drops both overrides: the next syncRightPanel() call decides what
+         * the right panel shows.
+         */
+        function clearContentReveal() {
+            actionContentOwner++;
+            actionContentVisible = false;
+            tempContentVisible = false;
         }
 
         return {
