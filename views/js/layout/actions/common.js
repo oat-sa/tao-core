@@ -36,6 +36,7 @@ define([
     'provider/resources',
     'ui/destination/selector',
     'ui/taskQueueButton/standardButton',
+    'ui/taskQueueButton/taskable',
     'uri',
     'ui/feedback',
     'ui/dialog/confirm',
@@ -57,6 +58,7 @@ define([
     resourceProviderFactory,
     destinationSelectorFactory,
     taskCreationButtonFactory,
+    makeTaskable,
     uri,
     feedback,
     confirmDialog,
@@ -978,6 +980,7 @@ define([
 
                 let destinationClassUri;
                 let moveTaskButton;
+                let moveTaskConfig;
 
                 const selectorOptions = {
                     aclTransferMode: module.config().aclTransferMode,
@@ -1016,16 +1019,19 @@ define([
                 };
 
                 if (isBulk) {
-                    selectorOptions.taskQueue = createCsrfTaskQueue(taskQueue);
-                    selectorOptions.taskCreationUrl = this.url;
-                    selectorOptions.taskCreationData = function () {
-                        const selection = destinationSelector.resourceSelector.getSelection();
-                        destinationClassUri = _.map(selection, 'uri')[0];
-                        return {
-                            ids: moveData,
-                            destinationClassUri,
-                            aclMode: destinationSelector.getElement().find('input[name="acl-mode"]:checked').val()
-                        };
+                    moveTaskConfig = {
+                        taskQueue: createCsrfTaskQueue(taskQueue),
+                        taskCreationUrl: this.url,
+                        taskReportContainer: $container,
+                        taskCreationData: function () {
+                            const selection = destinationSelector.resourceSelector.getSelection();
+                            destinationClassUri = _.map(selection, 'uri')[0];
+                            return {
+                                ids: moveData,
+                                destinationClassUri,
+                                aclMode: destinationSelector.getElement().find('input[name="acl-mode"]:checked').val()
+                            };
+                        }
                     };
                 }
 
@@ -1033,7 +1039,9 @@ define([
                 const destinationSelector = destinationSelectorFactory($container, selectorOptions)
                     .on('render', function () {
                         if (isBulk) {
-                            moveTaskButton = this.taskCreationButton;
+                            // Keep the selector's confirmation before task creation. A standard
+                            // task queue button also creates a task on the initial click.
+                            moveTaskButton = makeTaskable(this.taskCreationButton).setTaskConfig(moveTaskConfig);
                             moveTaskButton
                                 .on('enqueued', result => {
                                     const refreshOnCompletion = task => {
