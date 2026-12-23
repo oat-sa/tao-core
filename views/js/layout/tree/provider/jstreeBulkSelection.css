@@ -1,0 +1,206 @@
+/* The row is the list item: the anchor shrinks and the checkbox sits beside it
+ * as a sibling, so both stay independently focusable and the HTML stays valid. */
+.tree li:has(> a.bulk-selectable) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-right: 0;
+}
+
+/* Nested class lists wrap to their own line below the row. The subtree must
+ * be able to shrink below its content (a long label would otherwise widen the
+ * whole column) and must not add a right margin, so every checkbox column
+ * stays aligned across tree depths. */
+.tree li:has(> a.bulk-selectable) > ul {
+    flex-basis: 100%;
+    min-width: 0;
+    margin-right: 0;
+}
+
+.tree .node-instance > a.bulk-selectable,
+.tree .node-class > a.bulk-selectable {
+    display: flex;
+    align-items: center;
+    /* A zero flex basis keeps the anchor on the checkbox's line: a
+     * content-sized basis would exceed the row width, wrap the checkbox
+     * to its own line and let the long label overflow instead of shrinking. */
+    flex: 1 1 0%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+/* The label must be able to shrink, otherwise a long label pushes the
+ * checkbox out of its column. The height is reset as well: the base theme
+ * fixes `.tree li span` at 20px while themed anchors carry a taller
+ * line-height, and a fixed height combined with `overflow: hidden` would
+ * clip the text vertically. */
+.tree .bulk-select-label {
+    height: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tree .node-instance > input.bulk-select-checkbox,
+.tree .node-class > input.bulk-select-checkbox {
+    flex-shrink: 0;
+    margin: 0 4px 0 8px;
+}
+
+.tree .node-instance > a.bulk-selectable::after,
+.tree .node-class > a.bulk-selectable::after {
+    display: none;
+}
+
+.bulk-selection-clear-control {
+    padding: 4px 8px;
+}
+
+.bulk-selection-clear-control a {
+    text-decoration: underline;
+}
+
+.content-container > .content-block.bulk-selection-content-hidden {
+    display: none;
+}
+
+.content-panel:has(> .content-container > .resource-selection-summary:not(.hidden)) {
+    min-height: calc(100vh - var(--header-bar-height, 64px) - var(--footer-bar-height, 34px));
+}
+
+.bulk-selection-summary-host.resource-selection-summary {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 20px;
+}
+
+/*
+ * The summary is toggled with the `hidden` class. Backoffice ships a global
+ * `.hidden` utility, but this module must not depend on it: contexts without
+ * that stylesheet (e.g. the QUnit page) would render the summary when it
+ * should be collapsed.
+ */
+.bulk-selection-summary-host.hidden {
+    display: none;
+}
+
+.bulk-selection-summary-host .section-header h2 {
+    font-family: 'Source Sans Pro', sans-serif;
+    font-size: 24px;
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: 0;
+    color: #333;
+}
+
+.bulk-selection-summary-host .selection-summary-panel {
+    width: 100%;
+    max-width: 540px;
+    box-sizing: border-box;
+    padding: 0 30px 24px;
+    background: var(--sub-form-background, #f2f1f0);
+    border: 1px solid var(--section-border-color, #ddd);
+}
+
+.bulk-selection-summary-host.resource-selection-summary .selection-summary-overview {
+    margin: 0;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--section-border-color, #ddd) !important;
+}
+
+.section-container .bulk-selection-summary-host .selection-summary-panel .selection-summary-count {
+    margin: 0;
+    padding: 0;
+    font-family: 'Source Sans Pro', sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 21px;
+    letter-spacing: 0;
+    color: #333;
+}
+
+.bulk-selection-summary-host .list-container {
+    padding: 0 0 20px;
+}
+
+.bulk-selection-summary-host .selection-summary-classes {
+    border-bottom: 1px solid var(--section-border-color, #ddd);
+}
+
+/* Sections size to their content: no empty gap between Classes and
+   the individual resources list (overrides generic data-container
+   min-height/flex sizing from the compiled theme). */
+.bulk-selection-summary-host .selection-summary-panel .list-container,
+.bulk-selection-summary-host .selection-summary-panel .container-content,
+.bulk-selection-summary-host .selection-summary-panel .resource-list {
+    min-height: 0;
+    height: auto;
+    flex: none;
+}
+
+/* Top spacing is a padding, not a margin: a collapsed-through top margin
+   leaks outside the section and opens a gap between the Classes and
+   Individual items list containers. */
+.bulk-selection-summary-host.resource-selection-summary .list-container .container-title h6 {
+    margin: 0 0 6px;
+    padding-top: 16px;
+    font-family: 'Source Sans Pro', sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 21px;
+    letter-spacing: 0;
+    color: #333;
+}
+
+.section-container .content-container .bulk-selection-summary-host .selection-summary-panel .selection-summary-folder {
+    margin-left: 0;
+}
+
+.bulk-selection-summary-host.resource-selection-summary .selection-summary-item-label {
+    color: inherit;
+}
+
+.bulk-selection-summary-host.resource-selection-summary .resource-list {
+    padding-left: 15px;
+}
+
+.bulk-selection-summary-host.resource-selection-summary .resource-list li {
+    height: auto;
+    border: 0;
+}
+
+.bulk-selection-summary-host.resource-selection-summary .resource-list li a {
+    display: flex;
+    align-items: flex-start;
+    min-height: 0;
+    padding: 4px 0;
+    white-space: normal;
+}
+
+.bulk-selection-summary-host .resource-list li a > [class*='icon-'] {
+    flex: 0 0 auto;
+    margin-right: 8px;
+}
+
+.bulk-selection-summary-host .selection-summary-item-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.bulk-selection-summary-host .selection-summary-item-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.bulk-selection-summary-host .selection-summary-item-class {
+    font-size: 11px;
+    opacity: 0.6;
+}
+
+.bulk-selection-summary-host.resource-selection-summary .selection-summary-classes .icon-folder {
+    color: var(--tree-folder-color, #d8ae5b);
+}
