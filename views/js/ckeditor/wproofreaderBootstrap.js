@@ -318,7 +318,10 @@ define([
         whenReady: whenReady,
         initContainer: initContainer,
         getCkeditorConfig: function () {
-            return { disableNativeSpellChecker: false };
+            return {
+                disableNativeSpellChecker: false,
+                enableContextMenu: false
+            };
         }
     };
 });
