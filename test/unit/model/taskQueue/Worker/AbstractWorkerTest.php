@@ -249,6 +249,34 @@ class AbstractWorkerTest extends TestCase
         $this->assertSame('completed', $result);
     }
 
+    public function testProcessTaskPersistsHeadingWhenTaskReturnsNoReport()
+    {
+        $this->taskMock = $this->getTaskMockCallback();
+        $this->taskMock->method('getId')->willReturn('id');
+        $this->taskLog->method('getStatus')->willReturn(TaskLogInterface::STATUS_RUNNING);
+        $this->taskLog->method('setStatus')->willReturn(1);
+        $this->taskMock->method('__invoke')->willReturn(true);
+
+        $this->loggerServiceMock->expects($this->once())->method('warning');
+        $this->taskLanguageLoader->expects($this->once())->method('loadTranslations')->with($this->taskMock);
+
+        $persistedReport = null;
+        $this->taskLog
+            ->expects($this->once())
+            ->method('setReport')
+            ->willReturnCallback(
+                static function ($taskId, Report $report, $status) use (&$persistedReport): void {
+                    $persistedReport = $report;
+                }
+            );
+
+        $result = $this->subject->processTask($this->taskMock);
+
+        $this->assertSame('completed', $result);
+        $this->assertInstanceOf(Report::class, $persistedReport);
+        $this->assertSame('Running task id', $persistedReport->getMessage());
+    }
+
     public function testProcessCancelledTask()
     {
         /** @var TaskInterface | MockObject $task */
