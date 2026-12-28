@@ -26,6 +26,7 @@ namespace oat\tao\model\taskQueue\Task;
 use common_ext_Extension;
 use common_ext_ExtensionException;
 use common_ext_ExtensionsManager;
+use common_session_SessionManager;
 use oat\oatbox\log\LoggerService;
 use oat\oatbox\service\ConfigurableService;
 use oat\oatbox\user\UserLanguageServiceInterface;
@@ -40,7 +41,7 @@ class TaskLanguageLoader extends ConfigurableService implements TaskLanguageLoad
         try {
             tao_helpers_I18n::init(
                 $extension = $this->getTaskExtension($task),
-                $this->getServiceLocator()->get(UserLanguageServiceInterface::SERVICE_ID)->getDefaultLanguage()
+                $this->resolveLanguage($task)
             );
 
             $message = sprintf('Translations loaded for extension "%s"', $extension->getId());
@@ -49,6 +50,25 @@ class TaskLanguageLoader extends ConfigurableService implements TaskLanguageLoad
         }
 
         $this->getServiceLocator()->get(LoggerService::SERVICE_ID)->notice($message);
+    }
+
+    protected function resolveLanguage(TaskInterface $task): string
+    {
+        if (empty($task->getOwner())) {
+            return $this->getServiceLocator()
+                ->get(UserLanguageServiceInterface::SERVICE_ID)
+                ->getDefaultLanguage();
+        }
+
+        $language = common_session_SessionManager::getSession()->getInterfaceLanguage();
+
+        if (is_string($language) && trim($language) !== '') {
+            return trim($language);
+        }
+
+        return $this->getServiceLocator()
+            ->get(UserLanguageServiceInterface::SERVICE_ID)
+            ->getDefaultLanguage();
     }
 
     /**

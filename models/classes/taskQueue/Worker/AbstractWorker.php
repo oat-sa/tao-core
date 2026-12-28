@@ -84,7 +84,6 @@ abstract class AbstractWorker implements WorkerInterface, ServiceManagerAwareInt
     private function doProcessTask(TaskInterface $task)
     {
         if (!$this->isTaskCancelled($task)) {
-            $report = Report::createInfo(__('Running task %s', $task->getId()));
             try {
                 $this->startUserSession($task);
 
@@ -123,8 +122,10 @@ abstract class AbstractWorker implements WorkerInterface, ServiceManagerAwareInt
                 // let the task know that it is called from a worker
                 $task->applyWorkerContext();
 
-                // Load translations with platform language
+                // Load translations with the task owner's language
                 $this->getServiceLocator()->get(TaskLanguageLoader::class)->loadTranslations($task);
+
+                $report = Report::createInfo(__('Running task %s', $task->getId()));
 
                 // execute the task
                 $taskReport = $task();
